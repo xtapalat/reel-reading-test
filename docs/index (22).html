@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Reel Reading">
+<meta name="theme-color" content="#0b0b12">
+<title>Reel Reading</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0b12'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23ffb020' font-family='Georgia' font-weight='700'%3ERR%3C/text%3E%3C/svg%3E">
+<style>
+  :root { --bg:#0b0b12; --ink:#f4f3ef; --dim:#a9a8b3; --accent:#ffb020; --like:#2bd98b; --skip:#ff5d6c; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--ink); overscroll-behavior:none;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; overflow:hidden; }
+  #bar { position:fixed; top:0; left:0; right:0; z-index:5; display:flex; justify-content:space-between; align-items:center;
+    padding:calc(env(safe-area-inset-top) + 10px) 16px 8px; }
+  #bar .logo { font-weight:800; letter-spacing:.04em; font-size:14px; color:var(--accent); }
+  #bar button { background:rgba(255,255,255,.08); color:var(--ink); border:0; border-radius:999px; padding:8px 14px; font-size:14px; font-weight:600; }
+  #stage { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; padding:70px 14px calc(env(safe-area-inset-bottom) + 24px); }
+  .card { position:relative; width:100%; max-width:520px; height:100%; max-height:760px; border-radius:26px; padding:22px 22px 18px;
+    display:flex; flex-direction:column; touch-action:none; user-select:none; -webkit-user-select:none;
+    background:linear-gradient(160deg,var(--c1,#1d1b3a),var(--c2,#0f2a3d)); box-shadow:0 20px 60px rgba(0,0,0,.5); will-change:transform; }
+  .card.fly { transition:transform .28s ease-out, opacity .28s ease-out; }
+  .card.snap { transition:transform .2s ease-out; }
+  .meta { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:rgba(255,255,255,.75); }
+  .chip { background:rgba(255,255,255,.14); border-radius:999px; padding:4px 10px; }
+  .hook { font-size:clamp(24px,6.4vw,34px); line-height:1.12; font-weight:800; margin:16px 0 10px; letter-spacing:-.01em; }
+  .flash { flex:1; display:flex; align-items:center; justify-content:center; text-align:center; font-size:clamp(28px,8vw,40px); font-weight:700; line-height:1.15; padding:0 6px; min-height:90px; }
+  .full { flex:1; overflow:auto; font-size:18px; line-height:1.5; color:#ecebf3; padding:6px 2px; touch-action:pan-y; }
+  .orp { display:grid; grid-template-columns:1fr auto 1fr; align-items:baseline; width:100%; white-space:nowrap; font-size:clamp(30px,9vw,44px); font-weight:600; letter-spacing:.01em; }
+  .orp.multi { font-size:clamp(20px,6vw,28px); }
+  .orp .pre { text-align:right; } .orp .post { text-align:left; }
+  .orp .fc { color:#ff4d4d; font-weight:800; position:relative; }
+  .orp .fc::before, .orp .fc::after { content:''; position:absolute; left:50%; width:2px; height:14px; margin-left:-1px; background:rgba(255,77,77,.7); }
+  .orp .fc::before { top:-26px; } .orp .fc::after { bottom:-26px; }
+  .prog { height:4px; background:rgba(255,255,255,.15); border-radius:2px; overflow:hidden; margin:6px 0 10px; }
+  .prog i { display:block; height:100%; width:0; background:var(--accent); }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:13px; color:var(--dim); }
+  .row button, .link { background:rgba(255,255,255,.12); color:var(--ink); border:0; border-radius:12px; padding:9px 13px; font-size:14px; font-weight:600; text-decoration:none; }
+  .hint { text-align:center; font-size:13px; color:rgba(255,255,255,.7); margin-top:8px; min-height:18px; }
+  .stamp { position:absolute; top:70px; font-size:30px; font-weight:900; letter-spacing:.08em; border:4px solid; border-radius:12px; padding:2px 12px; opacity:0; pointer-events:none; }
+  .stamp.l { right:20px; color:var(--skip); transform:rotate(10deg); } .stamp.r { left:20px; color:var(--like); transform:rotate(-10deg); }
+  #saved { position:fixed; inset:0; z-index:10; background:var(--bg); display:none; overflow:auto; padding:calc(env(safe-area-inset-top) + 16px) 16px 40px; }
+  #saved h2 { margin:6px 0 14px; } #saved .it { background:rgba(255,255,255,.07); border-radius:16px; padding:14px; margin-bottom:10px; }
+  #saved .it b { display:block; font-size:17px; margin-bottom:4px; } #saved .it small { color:var(--dim); }
+  #saved .it .acts { margin-top:10px; display:flex; gap:8px; }
+  .empty { text-align:center; padding:0 28px; } .empty h2 { font-size:28px; } .empty p { color:var(--dim); font-size:17px; line-height:1.45; }
+  #reader { position:fixed; inset:0; z-index:12; background:var(--bg); display:none; padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px); }
+  .rwrap { max-width:520px; margin:0 auto; height:100%; display:flex; flex-direction:column; }
+  .rtop { display:flex; justify-content:space-between; gap:10px; }
+  .rwrap .row { flex-wrap:wrap; justify-content:center; }
+  #toast { position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom) + 6px); transform:translateX(-50%); font-size:12px; color:var(--dim); z-index:6; }
+</style>
+</head>
+<body>
+<div id="bar"><span class="logo">REEL READING</span><button id="savedBtn">Saved (0)</button></div>
+<div id="stage"></div>
+<div id="saved"></div>
+<div id="reader"></div>
+<div id="toast"></div>
+
+<script type="module">
+const firebaseConfig = {
+  apiKey: "AIzaSyBrSnck8uoWny8gFrOXICYe6cqQYWe-TCQ",
+  authDomain: "reel-reading.firebaseapp.com",
+  projectId: "reel-reading",
+  storageBucket: "reel-reading.firebasestorage.app",
+  messagingSenderId: "955904682545",
+  appId: "1:955904682545:web:dc796ed582a7287bb70310"
+};
+
+// ---------- settings ----------
+const DEFAULT_WPM = 250;       // normal reading pace; Slower / Faster are remembered on this phone
+let CHUNK_WORDS = store_cw();  // words per flash (1, 2 or 3), remembered on this phone
+function store_cw() { try { return +localStorage.getItem('rr_cw') || 1; } catch (e) { return 1; } }
+const AUTO_NEXT_MS = 5000;     // no reaction after the last words: next card arrives
+
+// ---------- small helpers ----------
+const $ = (s, r = document) => r.querySelector(s);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('rr_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('rr_' + k, JSON.stringify(v)); } catch (e) {} }
+};
+function hash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(16); }
+function toast(t) { $('#toast').textContent = t || ''; }
+
+// ---------- Firebase (likes and skips, synced and cached) ----------
+let uid = null, db = null, fs = null; const pending = [];
+async function initFirebase() {
+  try {
+    const base = "https://www.gstatic.com/firebasejs/10.14.1/";
+    const [appM, authM, fsM] = await Promise.all([import(base + "firebase-app.js"), import(base + "firebase-auth.js"), import(base + "firebase-firestore.js")]);
+    const app = appM.initializeApp(firebaseConfig);
+    fs = fsM;
+    db = fsM.initializeFirestore(app, { localCache: fsM.persistentLocalCache({ tabManager: fsM.persistentMultipleTabManager() }) });
+    const auth = authM.getAuth(app);
+    authM.onAuthStateChanged(auth, u => { if (u) { uid = u.uid; flush(); } });
+    authM.signInAnonymously(auth).catch(() => toast('Offline mode: reactions are kept on this phone'));
+  } catch (e) { toast('Offline mode: reactions are kept on this phone'); }
+}
+initFirebase();
+
+function record(action, item) {
+  const ev = { action, kind: 'article', itemId: item.id, source: item.source || '', topics: (item.topics || []).slice(0, 3), wpm: Math.round(wpm) };
+  if (action === 'like') ev.link = (item.link || '').slice(0, 2000);
+  pending.push({ col: 'events', data: ev }); flush();
+}
+function flush() {
+  if (!db || !uid) return;
+  while (pending.length) {
+    const p = pending.shift();
+    try { fs.addDoc(fs.collection(db, p.col), { ...p.data, uid, ts: fs.serverTimestamp() }).catch(() => {}); } catch (e) {}
+  }
+}
+
+// ---------- state ----------
+let items = [], wpm = store.get('wpm', DEFAULT_WPM);
+let seen = new Set(store.get('seen', []));
+let saved = store.get('saved', []);                 // array of items
+let topicScore = store.get('topicScore', {});        // topic -> number
+let copies = store.get('copies', []);              // articles copied with the bookmark, shown first
+let who = store.get('who', '');
+let current = null, timers = [], playing = false;
+
+function askWho() {
+  if (who) return;
+  const n = (prompt('Whose phone or computer is this? (type a name, like Bryan)') || '').trim().slice(0, 20);
+  who = n || 'unknown'; store.set('who', who);
+}
+function handleAdd() {
+  const m = location.hash.match(/^#add=(.*)$/);
+  if (!m) return false;
+  history.replaceState(null, '', location.pathname);
+  let d; try { d = JSON.parse(decodeURIComponent(m[1])); } catch (e) { return false; }
+  if (!d || !/^https?:\/\//.test(d.u || '')) return false;
+  askWho();
+  let domain = ''; try { domain = new URL(d.u).hostname.replace(/^www\./, ''); } catch (e) {}
+  const item = { id: hash(d.u), source: domain, hook: (d.t || domain).slice(0, 200), link: d.u, topics: [], minutes: 0, copied: true,
+    summary: 'Copied article. A short summary will appear after the next daily run. Tap Read to open it now.' };
+  copies = copies.filter(c => c.id !== item.id); copies.unshift(item); store.set('copies', copies.slice(0, 50));
+  seen.delete(item.id);
+  pending.push({ col: 'submissions', data: { url: d.u.slice(0, 2000), title: item.hook, domain, by: who, text: (d.s || '').slice(0, 1500), status: 'new' } });
+  flush(); toast('Copied article added');
+  if (window.name === 'rrcopy') {            // small pop-up from the bookmark: confirm, then close itself
+    $('#bar').style.display = 'none';
+    $('#stage').innerHTML = `<div class="empty"><h2>Added \u2713</h2><p>${esc(item.hook)}</p></div>`;
+    const t0 = Date.now();
+    (function wait() { if ((pending.length === 0 && uid) || Date.now() - t0 > 5000) setTimeout(() => window.close(), 700); else setTimeout(wait, 200); })();
+    return true;
+  }
+  return false;
+}
+window.addEventListener('storage', e => { if (e.key === 'rr_copies') copies = store.get('copies', []); });
+
+function updSavedBtn() { $('#savedBtn').textContent = `Saved (${saved.length})`; }
+
+async function load() {
+  try {
+    const r = await fetch('feed.json?' + Date.now());
+    const raw = await r.json();
+    askWho();
+    items = raw.filter(a => a.summary && a.hook && a.link).map(a => ({ ...a, id: hash(a.link) }));
+    if (who.toLowerCase() !== 'bryan') items = items.filter(a => !a.adult);   // adult-only pieces are for Bryan's device
+    store.set('lastFeed', items);
+    // a copied article that now has a real summary replaces its placeholder
+    const have = new Set(items.map(a => a.id));
+    copies = copies.filter(c => !have.has(c.id)); store.set('copies', copies);
+  } catch (e) {
+    items = store.get('lastFeed', []);
+    toast(items.length ? 'Offline: showing the last feed' : 'Could not load the feed');
+  }
+  const popup = handleAdd(); updSavedBtn(); if (!popup) next();
+}
+
+function pickNext() {
+  const c = copies.find(c => !seen.has(c.id)); if (c) return c;
+  const pool = items.filter(a => !seen.has(a.id));
+  if (!pool.length) return null;
+  let best = null, bs = -1e9;
+  for (const a of pool) {
+    const pref = (a.topics || []).reduce((s, t) => s + (topicScore[t] || 0), 0);
+    const boost = a.copied ? (a.by === who ? 4 : 2) : 0;       // copied articles come first, yours most of all
+    const s = Math.random() * 2 + 0.5 * Math.max(-4, Math.min(4, pref)) + boost;
+    if (s > bs) { bs = s; best = a; }
+  }
+  return best;
+}
+
+const PALETTES = [['#1d1b3a','#0f2a3d'],['#2a1a3a','#3d1f2e'],['#102b2b','#1b3a2a'],['#2b2210','#3a2a1b'],['#142038','#2a1a40'],['#2b1414','#3a2a10']];
+function palette(item) { const n = parseInt(item.id, 16) % PALETTES.length; return PALETTES[n]; }
+
+function clearTimers() { timers.forEach(clearTimeout); timers = []; }
+
+function next() {
+  clearTimers(); playing = false;
+  const stage = $('#stage'); stage.innerHTML = '';
+  current = pickNext();
+  if (!current) {
+    stage.innerHTML = `<div class="empty"><h2>You're caught up</h2><p>Nothing new right now. Fresh articles arrive each day.</p></div>`;
+    return;
+  }
+  seen.add(current.id); store.set('seen', [...seen].slice(-3000));
+  const [c1, c2] = palette(current);
+  const card = document.createElement('div');
+  card.className = 'card'; card.style.setProperty('--c1', c1); card.style.setProperty('--c2', c2);
+  const topic = (current.topics || [])[0] || '';
+  card.innerHTML = `
+    <div class="stamp r">SAVE</div><div class="stamp l">SKIP</div>
+    <div class="meta"><span class="chip">${esc(current.source)}</span>${current.copied ? '<span class="chip" style="background:var(--accent);color:#000">Copied' + (current.by ? ' by ' + esc(current.by) : '') + '</span>' : ''}${topic ? `<span class="chip">${esc(topic)}</span>` : ''}${current.minutes ? `<span>${current.minutes} min read</span>` : ''}</div>
+    <div class="hook">${esc(current.hook)}</div>
+    <div class="flash" id="flash"></div>
+    <div class="prog"><i id="prog"></i></div>
+    <div class="row"><button id="slower">Slower</button><span id="wpmv">${Math.round(wpm)} wpm</span><button id="cw">${CHUNK_WORDS} word${CHUNK_WORDS > 1 ? 's' : ''}</button><button id="faster">Faster</button></div>
+    <div class="hint" id="hint">Tap to show it all</div>`;
+  stage.appendChild(card);
+  $('#slower', card).addEventListener('pointerdown', e => { e.stopPropagation(); setWpm(wpm * 0.9); });
+  $('#faster', card).addEventListener('pointerdown', e => { e.stopPropagation(); setWpm(wpm * 1.1); });
+  $('#cw', card).addEventListener('pointerdown', e => { e.stopPropagation(); CHUNK_WORDS = CHUNK_WORDS % 3 + 1; try { localStorage.setItem('rr_cw', CHUNK_WORDS); } catch (x) {} const b = $('#cw'); b.textContent = CHUNK_WORDS + ' word' + (CHUNK_WORDS > 1 ? 's' : ''); if (playing) { clearTimers(); play(wordPos); } });
+  attachDrag(card); play();
+}
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function setWpm(v) { wpm = Math.max(80, Math.min(600, v)); store.set('wpm', wpm); const e = $('#wpmv'); if (e) e.textContent = Math.round(wpm) + ' wpm'; }
+
+// ---------- paced playback ----------
+let wordPos = 0;
+function orp(c) {                       // the red focus letter, near the start of the word like speed-reading apps do
+  const t = c.length; let k = t <= 1 ? 0 : t <= 5 ? 1 : t <= 9 ? 2 : t <= 13 ? 3 : 4;
+  if (c[k] === ' ' && k + 1 < t) k++;
+  return `<div class="orp${c.includes(' ') ? ' multi' : ''}"><span class="pre">${esc(c.slice(0, k))}</span><span class="fc">${esc(c[k] || '')}</span><span class="post">${esc(c.slice(k + 1))}</span></div>`;
+}
+function play(from) {
+  const words = current.summary.split(/\s+/).filter(Boolean);
+  playing = true; let w = from || 0;
+  const flash = $('#flash'), prog = $('#prog');
+  flash.className = 'flash'; flash.style.textAlign = '';
+  (function step() {
+    if (!playing) return;
+    if (w >= words.length) { finish(); return; }
+    wordPos = w;
+    const c = words.slice(w, w + CHUNK_WORDS).join(' '); const n = Math.min(CHUNK_WORDS, words.length - w);
+    flash.innerHTML = orp(c); prog.style.width = (Math.min(words.length, w + n) / words.length * 100) + '%';
+    let ms = n / wpm * 60000; const longest = Math.max(...c.split(' ').map(x => x.length)); if (longest > 8) ms *= 1.2;
+    if (/[.!?]["”’)]?$/.test(c)) ms += 280; else if (/[,;:]$/.test(c)) ms += 120;
+    w += n; timers.push(setTimeout(step, ms));
+  })();
+}
+function finish() {
+  playing = false; clearTimers(); showFull();
+  timers.push(setTimeout(() => { if (current) { record('pass', current); next(); } }, AUTO_NEXT_MS));
+}
+function showFull() {
+  const card = $('.card'); if (!card) return;
+  const flash = $('#flash'); if (flash) { flash.className = 'full'; flash.style.textAlign = 'left'; flash.innerHTML = esc(current.summary) + `<div style="margin-top:14px"><a class="link" id="openArt" href="${esc(current.link)}" target="_blank" rel="noopener">Read the full article</a></div>`;
+    $('#openArt').addEventListener('click', () => { clearTimers(); record('open', current); });
+    $('#openArt').addEventListener('pointerdown', e => e.stopPropagation()); }
+  $('#prog').style.width = '100%';
+  $('#hint').textContent = 'Swipe right to save, left to skip, up for next';
+}
+
+// ---------- gestures ----------
+function attachDrag(card) {
+  let sx = 0, sy = 0, dx = 0, dy = 0, t0 = 0, drag = false;
+  const stR = $('.stamp.r', card), stL = $('.stamp.l', card);
+  card.addEventListener('pointerdown', e => { if (e.target.closest('button,a')) return; drag = true; sx = e.clientX; sy = e.clientY; dx = dy = 0; t0 = Date.now(); card.setPointerCapture(e.pointerId); card.classList.remove('snap', 'fly'); });
+  card.addEventListener('pointermove', e => {
+    if (!drag) return; dx = e.clientX - sx; dy = e.clientY - sy;
+    card.style.transform = `translate(${dx}px,${Math.min(0, dy)}px) rotate(${dx / 22}deg)`;
+    stR.style.opacity = Math.max(0, Math.min(1, dx / 120)); stL.style.opacity = Math.max(0, Math.min(1, -dx / 120));
+  });
+  const end = e => {
+    if (!drag) return; drag = false;
+    const moved = Math.hypot(dx, dy), W = card.offsetWidth;
+    if (moved < 10 && Date.now() - t0 < 350) { card.style.transform = ''; tap(); return; }
+    if (dx > 90) return leave(card, 'right');
+    if (dx < -90) return leave(card, 'left');
+    if (dy < -90 && Math.abs(dx) < 80) return leave(card, 'up');
+    card.classList.add('snap'); card.style.transform = ''; stR.style.opacity = stL.style.opacity = 0;
+  };
+  card.addEventListener('pointerup', end); card.addEventListener('pointercancel', end);
+}
+function tap() {
+  if (playing) { playing = false; clearTimers(); showFull(); timers.push(setTimeout(() => { if (current) { record('pass', current); next(); } }, AUTO_NEXT_MS * 2)); }
+  else { clearTimers(); record('pass', current); next(); }
+}
+function leave(card, dir) {
+  clearTimers(); playing = false;
+  const item = current; const x = dir === 'right' ? 900 : dir === 'left' ? -900 : 0, y = dir === 'up' ? -900 : 0;
+  card.classList.add('fly'); card.style.transform = `translate(${x}px,${y}px) rotate(${x / 18}deg)`; card.style.opacity = 0;
+  if (dir === 'right') {
+    record('like', item); (item.topics || []).forEach(t => topicScore[t] = (topicScore[t] || 0) + 1);
+    if (!saved.find(s => s.id === item.id)) saved.unshift(item); store.set('saved', saved);
+  } else if (dir === 'left') {
+    record('skip', item); (item.topics || []).forEach(t => topicScore[t] = (topicScore[t] || 0) - 1);
+  } else { record('pass', item); }
+  store.set('topicScore', topicScore); updSavedBtn();
+  setTimeout(next, 220);
+}
+
+// ---------- saved list ----------
+function showSaved() {
+  clearTimers();
+  const el = $('#saved'); el.style.display = 'block';
+  const rows = saved.map(s => `<div class="it"><b>${esc(s.hook)}</b><small>${esc(s.source)}${s.minutes ? ' · ' + s.minutes + ' min' : ''}</small>
+    <div class="acts"><button class="link" data-rd="${esc(s.id)}">Read paced</button><a class="link" href="${esc(s.link)}" target="_blank" rel="noopener">Original</a><button class="link" data-rm="${esc(s.id)}">Remove</button></div></div>`).join('');
+  el.innerHTML = `<button class="link" id="back">Back to the feed</button><h2>Saved</h2>${rows || '<p style="color:var(--dim)">Nothing saved yet. Swipe right on a card to save it here.</p>'}<p style="color:var(--dim);font-size:12px;margin-top:28px;word-break:break-all">Device ID: ${esc(uid || 'not signed in yet')}</p>`;
+  el.querySelectorAll('[data-rd]').forEach(b => b.onclick = () => { const s = saved.find(x => x.id === b.dataset.rd); if (s) openReader(s); });
+  $('#back', el).onclick = () => { el.style.display = 'none'; if (current && !playing) { timers.push(setTimeout(() => { record('pass', current); next(); }, AUTO_NEXT_MS)); } };
+  el.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { saved = saved.filter(s => s.id !== b.dataset.rm); store.set('saved', saved); updSavedBtn(); showSaved(); });
+}
+$('#savedBtn').addEventListener('click', showSaved);
+
+// ---------- full-article reader (full text is private; family devices only) ----------
+let rd = null;
+function stopReader() { if (rd) { clearTimeout(rd.timer); rd.playing = false; } }
+async function openReader(item) {
+  stopReader();
+  const el = $('#reader'); el.style.display = 'block';
+  el.innerHTML = `<div class="rwrap"><div class="rtop"><button class="link" id="rclose">Close</button><a class="link" href="${esc(item.link)}" target="_blank" rel="noopener">Original site</a></div>
+    <div class="hook" style="font-size:22px">${esc(item.hook)}</div>
+    <div class="flash" id="rflash" style="font-size:18px;font-weight:500;color:var(--dim)">Loading the article...</div>
+    <div class="prog"><i id="rprog"></i></div>
+    <div class="row"><button id="rback">Back 30</button><button id="rslower">Slower</button><button id="rplay">Pause</button><button id="rfaster">Faster</button><button id="rcw">${CHUNK_WORDS} word${CHUNK_WORDS > 1 ? 's' : ''}</button></div>
+    <div class="hint" id="rhint"></div></div>`;
+  $('#rclose').onclick = () => { stopReader(); el.style.display = 'none'; };
+  const msg = t => { $('#rflash').innerHTML = `<div style="text-align:center;font-size:17px;line-height:1.45">${t}</div>`; };
+  if (!db) return msg('Not connected right now. Open this again when you are online.');
+  for (let i = 0; i < 30 && !uid; i++) await new Promise(r => setTimeout(r, 200));
+  if (!uid) return msg('Could not sign in. Check your connection and try again.');
+  let text = '';
+  try {
+    const snap = await fs.getDoc(fs.doc(db, 'fulltext', item.id));
+    if (!snap.exists()) return msg('The full text is not stored yet. It is saved after the next daily run. Use Original site for now.');
+    text = snap.data().text || '';
+  } catch (e) {
+    if (e && e.code === 'permission-denied') return msg('This device is not on the family list yet. Device ID:<br><span style="word-break:break-all;font-size:13px;color:var(--dim)">' + esc(uid) + '</span>');
+    return msg('Could not load the article. Try again in a moment.');
+  }
+  const words = text.split(/\s+/).filter(Boolean);
+  rd = { id: item.id, words, pos: Math.min(store.get('pos_' + item.id, 0), Math.max(0, words.length - 1)), playing: true, timer: null };
+  $('#rflash').style = ''; $('#rflash').className = 'flash';
+  const setPlay = on => { rd.playing = on; $('#rplay').textContent = on ? 'Pause' : 'Play'; clearTimeout(rd.timer); if (on) rstep(); };
+  $('#rplay').onclick = () => setPlay(!rd.playing);
+  $('#rflash').onclick = () => setPlay(!rd.playing);
+  $('#rback').onclick = () => { rd.pos = Math.max(0, rd.pos - 30); if (rd.playing) { clearTimeout(rd.timer); rstep(); } else rshow(); };
+  $('#rslower').onclick = () => { setWpm(wpm * 0.9); rhint(); };
+  $('#rfaster').onclick = () => { setWpm(wpm * 1.1); rhint(); };
+  $('#rcw').onclick = () => { CHUNK_WORDS = CHUNK_WORDS % 3 + 1; try { localStorage.setItem('rr_cw', CHUNK_WORDS); } catch (x) {} $('#rcw').textContent = CHUNK_WORDS + ' word' + (CHUNK_WORDS > 1 ? 's' : ''); };
+  setPlay(true);
+}
+function rhint() { if (!rd) return; $('#rhint').textContent = `${Math.round(wpm)} wpm - word ${Math.min(rd.pos + 1, rd.words.length)} of ${rd.words.length}`; }
+function rshow() {
+  const c = rd.words.slice(rd.pos, rd.pos + CHUNK_WORDS).join(' ');
+  $('#rflash').innerHTML = orp(c); $('#rprog').style.width = (rd.pos / rd.words.length * 100) + '%'; rhint();
+}
+function rstep() {
+  if (!rd || !rd.playing) return;
+  if (rd.pos >= rd.words.length) { store.set('pos_' + rd.id, 0); $('#rflash').innerHTML = '<div style="text-align:center;font-size:24px">Finished</div>'; $('#rprog').style.width = '100%'; rd.playing = false; $('#rplay').textContent = 'Play'; return; }
+  rshow(); store.set('pos_' + rd.id, rd.pos);
+  const c = rd.words.slice(rd.pos, rd.pos + CHUNK_WORDS).join(' '); const n = Math.min(CHUNK_WORDS, rd.words.length - rd.pos);
+  let ms = n / wpm * 60000; const longest = Math.max(...c.split(' ').map(x => x.length)); if (longest > 8) ms *= 1.2;
+  if (/[.!?]["”’)]?$/.test(c)) ms += 280; else if (/[,;:]$/.test(c)) ms += 120;
+  rd.pos += n; rd.timer = setTimeout(rstep, ms);
+}
+
+load();
+</script>
+</body>
+</html>
