@@ -1,4 +1,4 @@
-"""Reel Reading, Phase 1 pipeline (version 2).
+"""Reel Reading, Phase 1 pipeline (version 3).
 Reads each source's feed, fetches the newest articles, extracts the text,
 strips leftover junk at the end, tags topics and audience, applies the
 blocked-topics check, and writes out/articles.json plus a printed report.
@@ -22,13 +22,13 @@ SOURCES = [
     dict(name="BBC News", url="https://feeds.bbci.co.uk/news/rss.xml", audience="all", topics=[], tested=True),
     dict(name="PBS NewsHour", url="https://www.pbs.org/newshour/feeds/rss/headlines", audience="all", topics=[], tested=True),
     dict(name="The Guardian", url="https://www.theguardian.com/world/rss", audience="all", topics=[], tested=True),
-    dict(name="Axios", url="https://api.axios.com/feed/", audience="all", topics=["politics"], tested=True),
+    dict(name="Axios", url="https://api.axios.com/feed/", audience="all", topics=[], tested=True),
     dict(name="Quanta", url="https://www.quantamagazine.org/feed/", audience="all", topics=["science"], tested=True),
     dict(name="Smithsonian", url="https://www.smithsonianmag.com/rss/latest_articles/", audience="all", topics=["science", "history"], tested=True),
     dict(name="NASA", url="https://www.nasa.gov/feed/", audience="all", topics=["science", "space"], tested=True),
     dict(name="Mental Floss", url="https://www.mentalfloss.com/rss.xml", audience="all", topics=["funny", "trivia"], tested=True),
-    dict(name="McSweeney's", url="https://feeds.feedburner.com/mcsweeneys", audience="all", topics=["funny"], tested=False),
-    dict(name="Vulture", url="https://feeds.feedburner.com/nymag/vulture", audience="all", topics=["movies-tv"], tested=False),
+    dict(name="McSweeney's", url="https://feeds.feedburner.com/mcsweeneys", audience="all", topics=["funny"], tested=True),
+    dict(name="Vulture", url="https://feeds.feedburner.com/nymag/vulture", audience="all", topics=["movies-tv"], tested=True),
     dict(name="RogerEbert.com", url="https://www.rogerebert.com/feed", audience="all", topics=["movies-tv"], tested=True),
     dict(name="Washingtonian", url="https://www.washingtonian.com/feed/", audience="all", topics=["dc"], tested=True),
     # Marketplace answered 403 on Dec 7, so it is left out for now.
@@ -65,10 +65,17 @@ BLOCKED_WORDS = {
 }
 
 # Titles that are digests, listicles or shopping, not real articles.
-SKIP_TITLES = re.compile(r"^the download|gift guide|best .{0,30}deals|things to do in the dc", re.I)
+SKIP_TITLES = re.compile(r"^the download|gift guide|holiday gifts|gifts that|best .{0,30}deals|things to do in the dc", re.I)
 
 # Everything after these markers is page furniture, not article.
 CUT_MARKERS = ["Keep Exploring", "Discover More Topics", "Related Stories", "More from "]
+
+# If one of these appears near the end, cut from the start of its line.
+TAIL_PHRASES = ["NPR cannot guarantee transcripts", "in the Guardian app for more", "The article has been updated",
+                "Go deeper:", "This is breaking news", "Copyright ©"]
+
+# PBS segments are TV transcripts ("Amna Nawaz:" on its own line), which read badly.
+TRANSCRIPT = re.compile(r"^[A-Z][\w.']+( [A-Z][\w.']+)?:$", re.M)
 
 JUNK_LINE = re.compile(
     r"(related|read more|read next|more from|sign up|subscribe|newsletter|follow us|share this|"
@@ -131,6 +138,14 @@ def clean(text):
         i = text.rfind(marker)
         if i > len(text) * 0.6:
             text = text[:i]
+    m = re.search(r"\n\s*Related\s*\n", text)
+    if m and m.start() > len(text) * 0.6:
+        text = text[:m.start()]
+    for phrase in TAIL_PHRASES:
+        i = text.rfind(phrase)
+        if i > len(text) * 0.7:
+            j = text.rfind("\n", 0, i)
+            text = text[:j] if j > 0 else text[:i]
     return text.strip()
 
 
@@ -172,6 +187,9 @@ def main():
                 if SKIP_TITLES.search(title):
                     counts["short"] += 1
                     continue
+                if len(TRANSCRIPT.findall(text)) >= 4:
+                    counts["short"] += 1  # transcript, skipped
+                    continue
                 words = len(text.split())
                 if words < MIN_WORDS:
                     counts["short"] += 1
@@ -193,7 +211,10 @@ def main():
                 counts["failed"] += 1
                 report.append(f"   FAILED {src['name']}: {link[:70]} ({type(e).__name__})")
             time.sleep(1)
+        mine = [a for a in articles if a["source"] == src["name"]]
         flag = "" if src["tested"] else " [first test]"
+        if mine:
+            report.append(f"   ends: {mine[0]['ends'][-90:]!r}")
         report.append(f"{src['name']}{flag}: tried {counts['tried']}, kept {counts['kept']}, "
                       f"too short {counts['short']}, blocked {counts['blocked']}, failed {counts['failed']}")
 
@@ -202,9 +223,6 @@ def main():
     teen = [a for a in articles if a["audience"] == "all"]
     print("\n".join(report))
     print(f"\nTotal kept: {len(articles)} (teen feed {len(teen)}, adult-only {len(articles) - len(teen)})")
-    print("\nHow each kept article ends (check for junk):")
-    for a in articles:
-        print(f"- {a['source']} | {a['title'][:50]} | {a['words']}w | {','.join(a['topics'])}\n    ends: {a['ends']!r}")
 
 
 if __name__ == "__main__":
