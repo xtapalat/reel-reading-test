@@ -11,6 +11,10 @@ jobs:
       - run: pip install requests feedparser trafilatura
       - name: Run pipeline
         run: python pipeline.py
+      - name: Run Claude summaries
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python enrich.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
