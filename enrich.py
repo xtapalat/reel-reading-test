@@ -1,4 +1,4 @@
-"""Reel Reading, Phase 2: ask Claude to judge and summarize each article.
+"""Reel Reading, Phase 2 (version 2): ask Claude to judge and summarize each article.
 Reads out/articles.json (made by pipeline.py) and writes out/feed.json.
 The API key comes from the ANTHROPIC_API_KEY secret and is never printed."""
 import json
@@ -24,27 +24,32 @@ Fields:
 - "summary": 2 to 4 sentences, at most 70 words, in plain direct language for a 14-year-old. Use only facts stated in the article. Add nothing from outside it. If the article is opinion or satire, say so in the summary.
 - "topics": 1 or 2 values from this list: """ + ", ".join(TOPICS) + """.
 - "difficulty": "easy", "medium" or "hard" for reading level.
-- "flags": a list of short strings for anything a parent might want to know (empty list if none)."""
+- "flags": a list of short strings, only for a real concern a parent would want to know about (graphic detail, strong language, one-sided opinion, sexual references). Ordinary news, business or product content gets an empty list []."""
 
 
 def ask(article):
     words = article["text"].split()
     body = " ".join(words[:MAX_WORDS_SENT])
     user = f"Source: {article['source']}\nTitle: {article['title']}\n\nArticle:\n{body}"
-    payload = {"model": MODEL, "max_tokens": 600, "system": SYSTEM,
+    payload = {"model": MODEL, "max_tokens": 2500, "system": SYSTEM,
                "messages": [{"role": "user", "content": user}]}
     headers = {"x-api-key": os.environ["ANTHROPIC_API_KEY"],
                "anthropic-version": "2023-06-01", "content-type": "application/json"}
-    for attempt in range(4):
-        r = requests.post(API, headers=headers, json=payload, timeout=60)
+    last = ""
+    for attempt in range(5):
+        r = requests.post(API, headers=headers, json=payload, timeout=90)
         if r.status_code in (429, 500, 502, 503, 529):
             time.sleep(5 * (attempt + 1))
             continue
         r.raise_for_status()
         data = r.json()
         text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
-        return parse(text), data.get("usage", {})
-    raise RuntimeError("API kept failing")
+        try:
+            return parse(text), data.get("usage", {})
+        except Exception:
+            last = f"stop_reason={data.get('stop_reason')} reply={text[:150]!r}"
+            payload["messages"] = [{"role": "user", "content": user + "\n\nReply with only the JSON object, starting with { and ending with }."}]
+    raise RuntimeError("no usable JSON: " + last)
 
 
 def parse(text):
@@ -68,7 +73,7 @@ def main():
             result, usage = ask(a)
         except Exception as e:
             errors += 1
-            print(f"ERROR {a['source']} | {a['title'][:50]} ({type(e).__name__})")
+            print(f"ERROR {a['source']} | {a['title'][:50]} ({type(e).__name__}: {str(e)[:250]})")
             continue
         tin += usage.get("input_tokens", 0)
         tout += usage.get("output_tokens", 0)
