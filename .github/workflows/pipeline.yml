@@ -42,8 +42,4 @@ jobs:
           git commit -m "Update feed" || echo "nothing to commit"
           git push
 
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: articles
-          path: out
+     
