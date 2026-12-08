@@ -1,8 +1,9 @@
-"""Reel Reading, Phase 1 pipeline.
+"""Reel Reading, Phase 1 pipeline (version 2).
 Reads each source's feed, fetches the newest articles, extracts the text,
 strips leftover junk at the end, tags topics and audience, applies the
 blocked-topics check, and writes out/articles.json plus a printed report.
 It does not call Claude and needs no API key."""
+import html
 import json
 import os
 import re
@@ -13,24 +14,24 @@ import requests
 import trafilatura
 
 # audience: "all" = fine for the 14-year-old; "adult" = adult profile only.
-# tested: True = fetched fine from GitHub on Dec 6; False = not tried yet.
+# tested: True = fetched fine from GitHub already; False = not tried yet.
 SOURCES = [
     dict(name="NPR", url="https://feeds.npr.org/1001/rss.xml", audience="all", topics=[], tested=True),
-    dict(name="NPR Politics", url="https://feeds.npr.org/1014/rss.xml", audience="all", topics=["politics"], tested=False),
-    dict(name="NPR Business", url="https://feeds.npr.org/1006/rss.xml", audience="adult", topics=["money"], tested=False),
+    dict(name="NPR Politics", url="https://feeds.npr.org/1014/rss.xml", audience="all", topics=["politics"], tested=True),
+    dict(name="NPR Business", url="https://feeds.npr.org/1006/rss.xml", audience="adult", topics=["money"], tested=True),
     dict(name="BBC News", url="https://feeds.bbci.co.uk/news/rss.xml", audience="all", topics=[], tested=True),
-    dict(name="PBS NewsHour", url="https://www.pbs.org/newshour/feeds/rss/headlines", audience="all", topics=[], tested=False),
-    dict(name="The Guardian", url="https://www.theguardian.com/world/rss", audience="all", topics=[], tested=False),
-    dict(name="Axios", url="https://api.axios.com/feed/", audience="all", topics=["politics"], tested=False),
+    dict(name="PBS NewsHour", url="https://www.pbs.org/newshour/feeds/rss/headlines", audience="all", topics=[], tested=True),
+    dict(name="The Guardian", url="https://www.theguardian.com/world/rss", audience="all", topics=[], tested=True),
+    dict(name="Axios", url="https://api.axios.com/feed/", audience="all", topics=["politics"], tested=True),
     dict(name="Quanta", url="https://www.quantamagazine.org/feed/", audience="all", topics=["science"], tested=True),
     dict(name="Smithsonian", url="https://www.smithsonianmag.com/rss/latest_articles/", audience="all", topics=["science", "history"], tested=True),
     dict(name="NASA", url="https://www.nasa.gov/feed/", audience="all", topics=["science", "space"], tested=True),
     dict(name="Mental Floss", url="https://www.mentalfloss.com/rss.xml", audience="all", topics=["funny", "trivia"], tested=True),
-    dict(name="McSweeney's", url="https://www.mcsweeneys.net/feed", audience="all", topics=["funny"], tested=False),
-    dict(name="Vulture", url="https://www.vulture.com/rss/index.xml", audience="all", topics=["movies-tv"], tested=False),
-    dict(name="RogerEbert.com", url="https://www.rogerebert.com/feed", audience="all", topics=["movies-tv"], tested=False),
-    dict(name="Washingtonian", url="https://www.washingtonian.com/feed/", audience="all", topics=["dc"], tested=False),
-    dict(name="Marketplace", url="https://www.marketplace.org/feed/", audience="adult", topics=["money"], tested=False),
+    dict(name="McSweeney's", url="https://feeds.feedburner.com/mcsweeneys", audience="all", topics=["funny"], tested=False),
+    dict(name="Vulture", url="https://feeds.feedburner.com/nymag/vulture", audience="all", topics=["movies-tv"], tested=False),
+    dict(name="RogerEbert.com", url="https://www.rogerebert.com/feed", audience="all", topics=["movies-tv"], tested=True),
+    dict(name="Washingtonian", url="https://www.washingtonian.com/feed/", audience="all", topics=["dc"], tested=True),
+    # Marketplace answered 403 on Dec 7, so it is left out for now.
     dict(name="Ars Technica", url="https://feeds.arstechnica.com/arstechnica/index", audience="adult", topics=["tech"], tested=True),
     dict(name="The Verge", url="https://www.theverge.com/rss/index.xml", audience="adult", topics=["tech"], tested=True),
     dict(name="MIT Tech Review", url="https://www.technologyreview.com/feed/", audience="adult", topics=["tech", "ai"], tested=True),
@@ -42,24 +43,32 @@ HEADERS = {"User-Agent": "ReelReadingTest/0.1 (personal project)"}
 
 # Topic words used for mixed sources (NPR, BBC, PBS, Guardian...).
 TOPIC_WORDS = {
-    "sports": ["nfl", "quarterback", "touchdown", "titans", "nba", "playoff", "coach", "season", "championship"],
-    "politics": ["congress", "senate", "white house", "election", "president", "democrat", "republican", "governor", "supreme court"],
-    "science": ["scientist", "researchers", "study", "species", "climate", "fossil", "physics", "biology"],
-    "space": ["nasa", "rocket", "orbit", "astronaut", "telescope", "planet", "moon", "mars"],
-    "cooking": ["recipe", "bake", "baking", "dough", "simmer", "chef", "flavor"],
-    "movies-tv": ["film", "movie", "director", "box office", "streaming", "episode", "series", "actor"],
-    "tech": ["software", "app", "chip", "startup", "smartphone", "cybersecurity", "robot"],
-    "ai": ["artificial intelligence", "ai model", "chatbot", "machine learning", "openai", "anthropic"],
-    "money": ["inflation", "tariff", "stocks", "economy", "interest rate", "wages", "prices", "market"],
-    "teen-culture": ["teen", "teenagers", "students", "school", "social media", "gaming", "tiktok"],
+    "sports": ["nfl", "quarterback", "touchdown", "titans", "nba", "playoffs", "head coach", "championship game", "super bowl"],
+    "politics": ["congress", "senate", "white house", "election", "democrats", "republicans", "supreme court", "legislature"],
+    "science": ["scientists", "researchers", "species", "climate", "fossil", "physics", "biology", "genome"],
+    "space": ["nasa", "rocket", "orbit", "astronaut", "telescope", "spacecraft", "mars"],
+    "cooking": ["recipe", "baking", "dough", "simmer", "ingredients", "oven"],
+    "movies-tv": ["film", "movie", "director", "box office", "streaming", "episode", "actor", "actress"],
+    "tech": ["software", "chip", "startup", "smartphone", "cybersecurity", "robot", "laptop"],
+    "ai": ["artificial intelligence", "chatbot", "machine learning", "openai", "anthropic", "language model"],
+    "money": ["inflation", "tariff", "stock market", "economy", "interest rates", "wages", "unemployment"],
+    "teen-culture": ["teenagers", "high school", "social media", "video game", "tiktok", "gen z"],
 }
 
 # Blocked-topic check (first pass: simple words; Claude does a better check in Phase 2).
+# (words, how many mentions it takes to block). One passing "casino" in a film
+# review should not block it, but an article full of betting talk should.
 BLOCKED_WORDS = {
-    "gambling": ["sportsbook", "parlay", "betting odds", "place a bet", "casino", "online betting", "prop bet"],
-    "adult-content": ["porn", "pornography", "onlyfans", "explicit sexual"],
-    "self-harm-detail": ["suicide method", "how to self-harm"],
+    "gambling": (["sportsbook", "parlay", "betting odds", "place a bet", "casino", "online betting", "prop bet"], 3),
+    "adult-content": (["porn", "pornography", "onlyfans", "explicit sexual"], 1),
+    "self-harm-detail": (["suicide method", "how to self-harm"], 1),
 }
+
+# Titles that are digests, listicles or shopping, not real articles.
+SKIP_TITLES = re.compile(r"^the download|gift guide|best .{0,30}deals|things to do in the dc", re.I)
+
+# Everything after these markers is page furniture, not article.
+CUT_MARKERS = ["Keep Exploring", "Discover More Topics", "Related Stories", "More from "]
 
 JUNK_LINE = re.compile(
     r"(related|read more|read next|more from|sign up|subscribe|newsletter|follow us|share this|"
@@ -87,11 +96,11 @@ def strip_trailing_junk(text):
 
 def tag_topics(title, text, base):
     tags = list(base)
-    blob = (title + " " + text[:1500]).lower()
+    blob = (title + " " + text[:2000]).lower()
     scores = []
     for topic, words in TOPIC_WORDS.items():
-        n = sum(blob.count(w) for w in words)
-        if n >= 2 and topic not in tags:
+        n = sum(len(re.findall(r"\b" + re.escape(w) + r"\b", blob)) for w in words)
+        if n >= 3 and topic not in tags:
             scores.append((n, topic))
     for _, topic in sorted(scores, reverse=True)[:2]:
         tags.append(topic)
@@ -100,16 +109,34 @@ def tag_topics(title, text, base):
 
 def blocked_reason(title, text):
     blob = (title + " " + text).lower()
-    for reason, words in BLOCKED_WORDS.items():
-        for w in words:
-            if w in blob:
-                return f"{reason} ('{w}')"
+    for reason, (words, needed) in BLOCKED_WORDS.items():
+        hits = sum(blob.count(w) for w in words)
+        if hits >= needed:
+            return f"{reason} ({hits} mentions)"
     return None
 
 
+def clean(text):
+    """Tidy characters and cut page furniture from the end."""
+    text = html.unescape(text or "").replace("\xa0", " ")
+    if "â€" in text or "Ã" in text or "Â" in text:
+        try:
+            text = text.encode("latin-1").decode("utf-8")
+        except Exception:
+            pass
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n", text)
+    text = re.sub(r"\s*The post .{0,250}? first appeared on .*$", "", text, flags=re.S)
+    for marker in CUT_MARKERS:
+        i = text.rfind(marker)
+        if i > len(text) * 0.6:
+            text = text[:i]
+    return text.strip()
+
+
 def feed_text(entry):
-    html = entry.content[0].value if "content" in entry else entry.get("summary", "")
-    return re.sub(r"<[^>]+>", " ", html or "")
+    raw = entry.content[0].value if "content" in entry else entry.get("summary", "")
+    return re.sub(r"<[^>]+>", " ", raw or "")
 
 
 def main():
@@ -139,9 +166,12 @@ def main():
                     text = ft  # the feed itself carries the article
                 else:
                     p = requests.get(link, headers=HEADERS, timeout=20)
-                    text = trafilatura.extract(p.text) or ""
-                text = strip_trailing_junk(text)
-                title = entry.get("title", "").strip()
+                    text = trafilatura.extract(p.content) or ""
+                text = strip_trailing_junk(clean(text))
+                title = html.unescape(entry.get("title", "")).strip()
+                if SKIP_TITLES.search(title):
+                    counts["short"] += 1
+                    continue
                 words = len(text.split())
                 if words < MIN_WORDS:
                     counts["short"] += 1
