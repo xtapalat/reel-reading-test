@@ -129,29 +129,62 @@ function askWho() {
   const n = (prompt('Whose phone or computer is this? (type a name, like Bryan)') || '').trim().slice(0, 20);
   who = n || 'unknown'; store.set('who', who);
 }
-function handleAdd() {
-  const m = location.hash.match(/^#add=(.*)$/);
-  if (!m) return false;
-  history.replaceState(null, '', location.pathname);
-  let d; try { d = JSON.parse(decodeURIComponent(m[1])); } catch (e) { return false; }
-  if (!d || !/^https?:\/\//.test(d.u || '')) return false;
+function addCopied(d) {
   askWho();
   let domain = ''; try { domain = new URL(d.u).hostname.replace(/^www\./, ''); } catch (e) {}
   const item = { id: hash(d.u), source: domain, hook: (d.t || domain).slice(0, 200), link: d.u, topics: [], minutes: 0, copied: true,
     summary: 'Copied article. A short summary will appear after the next daily run. Tap Read to open it now.' };
   copies = copies.filter(c => c.id !== item.id); copies.unshift(item); store.set('copies', copies.slice(0, 50));
   seen.delete(item.id);
+  if (!saved.find(s => s.id === item.id)) { saved.unshift(item); store.set('saved', saved); updSavedBtn(); }   // copied articles also land in Saved
   pending.push({ col: 'submissions', data: { url: d.u.slice(0, 2000), title: item.hook, domain, by: who, text: (d.s || '').slice(0, 1500), status: 'new' } });
-  flush(); toast('Copied article added');
-  if (window.name === 'rrcopy') {            // small pop-up from the bookmark: confirm, then close itself
-    $('#bar').style.display = 'none';
-    $('#stage').innerHTML = `<div class="empty"><h2>Added \u2713</h2><p>${esc(item.hook)}</p></div>`;
-    const t0 = Date.now();
-    (function wait() { if ((pending.length === 0 && uid) || Date.now() - t0 > 5000) setTimeout(() => window.close(), 700); else setTimeout(wait, 200); })();
-    return true;
-  }
+  flush();
+  return item;
+}
+function popupShow(item, extra) {
+  $('#bar').style.display = 'none';
+  $('#stage').innerHTML = `<div class="empty"><h2>Added \u2713</h2><p>${esc(item.hook)}</p>${extra || ''}</div>`;
+}
+function popupClose(state) {                 // close the little window once everything is sent
+  const t0 = Date.now();
+  (function wait() { if ((pending.length === 0 && uid && !state.busy) || Date.now() - t0 > 12000) setTimeout(() => window.close(), 900); else setTimeout(wait, 200); })();
+}
+function handleAdd() {
+  const m = location.hash.match(/^#add=(.*)$/);
+  if (!m) return false;
+  history.replaceState(null, '', location.pathname);
+  let d; try { d = JSON.parse(decodeURIComponent(m[1])); } catch (e) { return false; }
+  if (!d || !/^https?:\/\//.test(d.u || '')) return false;
+  const item = addCopied(d); toast('Copied article added');
+  if (window.name === 'rrcopy') { popupShow(item); popupClose({ busy: false }); return true; }
   return false;
 }
+// Full-page capture from the bookmark: the bookmark sends the article text it can see (works for paywalled pages you are signed in to)
+const capDone = new Set();
+window.addEventListener('message', async e => {
+  const m = e.data; if (!m || m.rr !== 1 || !m.d || window.name !== 'rrcopy') return;
+  const d = m.d; if (!/^https?:\/\//.test(d.u || '') || capDone.has(d.u)) return;
+  capDone.add(d.u);
+  try { e.source.postMessage({ rr: 2 }, '*'); } catch (x) {}
+  const item = addCopied({ u: d.u, t: d.t, s: '' });
+  const state = { busy: true };
+  popupShow(item, '<p id="capmsg" style="color:var(--dim)">Saving the full text...</p>');
+  const msg = t => { const el = $('#capmsg'); if (el) el.textContent = t; };
+  const text = String(d.x || '').replace(/[ \t]+/g, ' ').trim();
+  let keepOpen = false;
+  if (text.split(/\s+/).length < 80) msg('Saved the link. The page text was too short to store.');
+  else {
+    try {
+      for (let i = 0; i < 40 && !(uid && fs); i++) await new Promise(r => setTimeout(r, 200));
+      await fs.setDoc(fs.doc(db, 'fulltext', item.id), { text: text.slice(0, 600000), title: item.hook, url: d.u.slice(0, 2000), source: item.source, by: who, ts: fs.serverTimestamp() });
+      msg('Full text saved. Read it under Saved > Read paced.');
+    } catch (err) {
+      if (err && err.code === 'permission-denied') { keepOpen = true; msg('Saved the link, but this device is not on the family list, or this article is already stored. Device ID: ' + uid); }
+      else msg('Saved the link. The full text could not be stored right now.');
+    }
+  }
+  state.busy = false; if (!keepOpen) popupClose(state);
+});
 window.addEventListener('storage', e => { if (e.key === 'rr_copies') copies = store.get('copies', []); });
 
 function updSavedBtn() { $('#savedBtn').textContent = `Saved (${saved.length})`; }
@@ -171,7 +204,7 @@ async function load() {
     items = store.get('lastFeed', []);
     toast(items.length ? 'Offline: showing the last feed' : 'Could not load the feed');
   }
-  const popup = handleAdd(); updSavedBtn(); if (!popup) next();
+  const popup = handleAdd() || window.name === 'rrcopy'; updSavedBtn(); if (!popup) next();
 }
 
 function pickNext() {
