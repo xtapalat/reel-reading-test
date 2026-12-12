@@ -455,7 +455,7 @@ function params() {                          // workout: 2-minute cycles; pace c
   return { cyc, w, o, key: DIMS.map(d => o[d.k]).join('/'), wpmNow: rd.base * f * warm };
 }
 const HUE_TO = [['Red', 5], ['Yellow', 62], ['Green', 125], ['Light blue', 200], ['Purple', 275], ['Pink', 330]];
-const hueCols = (d, sh, to) => ({ fa0: 'hsl(45,100%,72%)', fa1: `hsl(${Math.round(45 + (to - 45) * d / 100)},100%,${Math.round(72 - sh * 0.32)}%)`, tw1: `hsl(${to},${Math.round(d)}%,${Math.round(100 - d * 0.25 - sh * 0.2)}%)` });      // d: 0 = same hue, 100 = amber to light blue; sh: how much darker the second color is
+const hueCols = (d, sh, to) => ({ fa0: 'hsl(45,100%,72%)', fa1: `hsl(${Math.round(45 + ((to - 45 + 540) % 360 - 180) * d / 100 + 360) % 360},100%,${Math.round(72 - sh * 0.32)}%)`, tw1: `hsl(${to},${Math.round(d)}%,${Math.round(100 - d * 0.25 - sh * 0.2)}%)` });      // d: 0 = same hue, 100 = amber to light blue; sh: how much darker the second color is
 function hueVars(el) { const c = hueCols(+store.get('hue', 100), +store.get('shade', 0), +store.get('hueTo', 200)); for (const k in c) el.style.setProperty('--' + k, c[k]); }
 const takeOf = p => p.o.words === 'phrase' && p.w > 1 ? phraseSize(rd.pos, p.w) : p.w;
 function renderChunk(ws, o, fn) {
