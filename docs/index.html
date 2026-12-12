@@ -50,7 +50,7 @@
   .rcr { display:flex; gap:.45em; justify-content:center; white-space:nowrap; font-size:clamp(22px,7vw,34px); font-weight:600; } .rcr.big { font-size:clamp(30px,9vw,44px); }
   .rcs { display:flex; flex-direction:column; gap:.85em; width:100%; font-size:clamp(22px,7vw,34px); font-weight:600; line-height:1; } .rcs .w.tk::before { top:-20px; height:11px; } .rcs .w.tk::after { bottom:-20px; height:11px; } .rcs .ln { text-align:center; white-space:nowrap; }
   .fade { animation:rcf .09s ease-out; } @keyframes rcf { from { opacity:0 } to { opacity:1 } }
-  .w.fa0 { color:#ffd166; } .w.fa1 { color:#7fd4ff; } .w.tw0 { color:#fff; } .w.tw1 { color:#7fd4ff; } .w.red { color:#ff4d4d; font-weight:800; } .w.dm { opacity:.4; }
+  .w.fa0 { color:var(--fa0,#ffd166); } .w.fa1 { color:var(--fa1,#7fd4ff); } .w.tw0 { color:#fff; } .w.tw1 { color:var(--tw1,#7fd4ff); } .w.red { color:#ff4d4d; font-weight:800; } .w.dm { opacity:.4; }
   .w.tk { position:relative; } .w.tk::before, .w.tk::after { content:''; position:absolute; left:50%; width:2px; height:14px; margin-left:-1px; background:rgba(255,77,77,.85); } .w.tk::before { top:-26px; } .w.tk::after { bottom:-26px; }
   .desk { display:none; }
   @media (hover:hover) and (pointer:fine) { .desk { display:flex; justify-content:space-between; gap:10px; margin-top:8px; } .desk button { background:rgba(255,255,255,.12); color:var(--ink); border:0; border-radius:12px; padding:9px 16px; font-size:14px; font-weight:600; } }
@@ -453,6 +453,8 @@ function params() {                          // workout: 2-minute cycles; pace c
   else f = 1.2 - 0.2 * (sec - 100) / 20;
   return { cyc, w, o, key: DIMS.map(d => o[d.k]).join('/'), wpmNow: rd.base * f };
 }
+const hueCols = (d, sh) => ({ fa0: 'hsl(45,100%,72%)', fa1: `hsl(${Math.round(45 + d * 1.55)},100%,${Math.round(72 - sh * 0.32)}%)`, tw1: `hsl(199,${Math.round(d)}%,${Math.round(100 - d * 0.25 - sh * 0.2)}%)` });      // d: 0 = same hue, 100 = amber to light blue; sh: how much darker the second color is
+function hueVars(el) { const c = hueCols(+store.get('hue', 100), +store.get('shade', 0)); for (const k in c) el.style.setProperty('--' + k, c[k]); }
 const takeOf = p => p.o.words === 'phrase' && p.w > 1 ? phraseSize(rd.pos, p.w) : p.w;
 function renderChunk(ws, o, fn) {
   const n = ws.length, fi = n < 2 ? 0 : Math.floor((n - 1) / 2);
@@ -557,10 +559,16 @@ function stylePanel(first) {
   el.innerHTML = `<div style="background:var(--card,#1c1c20);border-radius:18px;padding:16px;max-width:440px;width:100%;max-height:92vh;overflow:auto"><div style="font-size:20px;font-weight:800;margin-bottom:4px">Reading styles</div>
     <div style="color:var(--dim);font-size:14px;margin-bottom:6px;line-height:1.4">Tick what you want to try in each group. Every 2 minutes the reader moves to the next combination of your ticks. Tick one in a group to fix it. You can change this any time with the Styles button.</div>
     ${DIMS.map(d => { const cur = new Set(dimSel(d)); return `<div style="margin-top:10px;font-weight:700;font-size:15px">${d.t}</div>` + d.o.map(x => `<label style="display:flex;gap:12px;align-items:center;padding:6px 0;font-size:16px"><input type="checkbox" data-d="${d.k}" data-k="${x[0]}" ${cur.has(x[0]) ? 'checked' : ''} style="width:22px;height:22px;flex:none"> ${x[1]}</label>`).join(''); }).join('')}
+    <div style="margin-top:14px;font-weight:700;font-size:15px">Color difference</div>
+    <div style="color:var(--dim);font-size:13px;margin:2px 0 6px">Hue: left keeps the same color, right goes the full way from amber to light blue.</div>
+    <input type="range" id="sty-hue" min="0" max="100" value="${store.get('hue', 100)}" style="width:100%">
+    <div style="color:var(--dim);font-size:13px;margin:10px 0 6px">Shade: left keeps the same brightness, right makes the second color noticeably darker. With Hue at the left, this gives plain shades of amber.</div>
+    <input type="range" id="sty-shade" min="0" max="100" value="${store.get('shade', 0)}" style="width:100%"><div style="display:flex;gap:8px;margin-top:6px"><span id="sw0" style="flex:1;border-radius:8px;padding:6px;text-align:center;font-weight:700">Flash one</span><span id="sw1" style="flex:1;border-radius:8px;padding:6px;text-align:center;font-weight:700">Flash two</span></div>
     <div style="display:flex;gap:10px;margin-top:14px"><button class="link" id="sty-done" style="flex:1;padding:12px;font-size:17px">Done</button><button class="link" id="sty-all" style="padding:12px">Reset</button></div></div>`;
   $('#reader').appendChild(el);
-  $('#sty-all').onclick = () => el.querySelectorAll('input').forEach(i => { const d = DIMS.find(x => x.k === i.dataset.d); i.checked = d.d.includes(i.dataset.k); });
-  $('#sty-done').onclick = () => { const rs = {}; DIMS.forEach(d => { const r = [...el.querySelectorAll(`input[data-d="${d.k}"]:checked`)].map(i => i.dataset.k); if (r.length) rs[d.k] = r; }); store.set('rs', rs); store.set('styleAsked', true); el.remove(); const mc = $('#mk-choose'); if (mc) { mc.textContent = 'Saved'; mc.disabled = true; const mk = $('#mk-keep'); if (mk) mk.style.display = 'none'; } if (rd && was && !rd.shown && !rd.prompt) { rd.playing = true; $('#rplay').textContent = 'Pause'; rstep(); } };
+  const sw = () => { const c = hueCols(+$('#sty-hue').value, +$('#sty-shade').value); $('#sw0').style.color = c.fa0; $('#sw1').style.color = c.fa1; }; $('#sty-hue').oninput = $('#sty-shade').oninput = sw; sw();
+  $('#sty-all').onclick = () => { $('#sty-hue').value = 100; $('#sty-shade').value = 0; sw(); el.querySelectorAll('input[type=checkbox]').forEach(i => { const d = DIMS.find(x => x.k === i.dataset.d); i.checked = d.d.includes(i.dataset.k); }); };
+  $('#sty-done').onclick = () => { const rs = {}; DIMS.forEach(d => { const r = [...el.querySelectorAll(`input[data-d="${d.k}"]:checked`)].map(i => i.dataset.k); if (r.length) rs[d.k] = r; }); store.set('rs', rs); store.set('hue', +$('#sty-hue').value); store.set('shade', +$('#sty-shade').value); store.set('styleAsked', true); el.remove(); const mc = $('#mk-choose'); if (mc) { mc.textContent = 'Saved'; mc.disabled = true; const mk = $('#mk-keep'); if (mk) mk.style.display = 'none'; } if (rd && was && !rd.shown && !rd.prompt) { rd.playing = true; $('#rplay').textContent = 'Pause'; rstep(); } };
 }
 function bail(force) {
   if (!blk || !rd || rd.shown || rd.prompt) return;
@@ -692,6 +700,7 @@ function rhint() {
 }
 function rshow(p) {
   if (!p) p = rd.last || { w: CHUNK_WORDS, o: { ...DEFO, words: CHUNK_WORDS > 1 ? 'two' : 'single' } };
+  hueVars($('#rflash'));
   $('#rflash').innerHTML = renderChunk(rd.words.slice(rd.pos, rd.pos + takeOf(p)), p.o, rd.fn);
   $('#rprog').style.width = (rd.pos / rd.words.length * 100) + '%';
   if (rd.hintT == null || rd.t - rd.hintT >= 15000 || rd.t < rd.hintT) { rd.hintT = rd.t; rhint(); }      // the readout refreshes every 15 seconds so it stays still
