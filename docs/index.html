@@ -27,7 +27,7 @@
   .meta { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:rgba(255,255,255,.75); }
   .chip { background:rgba(255,255,255,.14); border-radius:999px; padding:4px 10px; }
   .hook { font-size:clamp(24px,6.4vw,34px); line-height:1.12; font-weight:800; margin:16px 0 10px; letter-spacing:-.01em; }
-  .hook .tw { opacity:.35; transition:opacity .12s, color .12s; } .hook .tw.cur { opacity:1; color:#fff; background:rgba(255,209,102,.38); border-radius:6px; box-shadow:0 0 0 3px rgba(255,209,102,.38); }
+  .hook .tw { opacity:1; transition:opacity .12s, color .12s; } .hook .tw.cur { opacity:1; color:#fff; background:rgba(255,209,102,.38); border-radius:6px; box-shadow:0 0 0 3px rgba(255,209,102,.38); }
   .hook .tw.done { opacity:1; color:#ffd166; }
   #fpause { width:100%; padding:13px; font-size:17px; font-weight:700; border-radius:14px; border:0; background:rgba(255,255,255,.14); color:var(--ink); margin-top:8px; }
   .flash { flex:1; display:flex; align-items:center; justify-content:center; text-align:center; font-size:clamp(28px,8vw,40px); font-weight:700; line-height:1.15; padding:0 6px; min-height:90px; }
@@ -66,7 +66,7 @@
   #bprompt b { display:block; font-size:17px; margin-bottom:4px; } #bprompt span { color:var(--dim); font-size:14px; }
   #bprompt .acts { display:flex; gap:10px; margin-top:10px; }
   #toast { position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom) + 6px); transform:translateX(-50%); font-size:12px; color:var(--dim); z-index:6; }
-.orpe.tight{gap:.45em}.orpe.tight .tw0{color:#fff}.orpe.tight .tw1{color:#7fd4ff}.orpe.tight b{color:#ff4d4d}
+.orpe.tight{gap:.45em;position:relative;align-self:center;width:max-content;margin:0 auto}.orpe.tight::before,.orpe.tight::after{content:'';position:absolute;left:50%;width:2px;height:14px;margin-left:-1px;background:rgba(255,77,77,.85)}.orpe.tight::before{top:-26px}.orpe.tight::after{bottom:-26px}.orpe.tight .tw0{color:#fff}.orpe.tight .tw1{color:#7fd4ff}.orpe.tight b{color:#ff4d4d}
 </style>
 </head>
 <body>
@@ -88,7 +88,7 @@ const firebaseConfig = {
 };
 
 // ---------- settings ----------
-const DEFAULT_WPM = 250;       // normal reading pace; Slower / Faster are remembered on this phone
+const DEFAULT_WPM = 238;       // card summary pace: 5% under a normal 250 wpm; Slower / Faster are remembered on this phone
 let CHUNK_WORDS = store_cw();  // words per flash (1, 2 or 3), remembered on this phone
 function store_cw() { try { return +localStorage.getItem('rr_cw') || 1; } catch (e) { return 1; } }
 const AUTO_NEXT_MS = 5000;     // no reaction after the last words: next card arrives
@@ -279,7 +279,7 @@ function next() {
   $('#dskip', card).addEventListener('pointerdown', e => { e.stopPropagation(); leave(card, 'left'); });
   $('#dsave', card).addEventListener('pointerdown', e => { e.stopPropagation(); leave(card, 'right'); });
   $('#fpause', card).addEventListener('pointerdown', e => { e.stopPropagation(); toggleFeedPause(); });
-  attachDrag(card); playTitle(0);
+  attachDrag(card); playTitle();
 }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function setWpm(v) { wpm = Math.max(80, Math.min(600, v)); store.set('wpm', wpm); const e = $('#wpmv'); if (e) e.textContent = Math.round(wpm) + ' wpm'; }
@@ -291,25 +291,19 @@ function orp(c) {                       // the red focus letter, near the start 
   if (c[k] === ' ' && k + 1 < t) k++;
   return `<div class="orp${c.includes(' ') ? ' multi' : ''}"><span class="pre">${esc(c.slice(0, k))}</span><span class="fc">${esc(c[k] || '')}</span><span class="post">${esc(c.slice(k + 1))}</span></div>`;
 }
-function playTitle(from) {
+const HEAD_WPM = 250;                       // headline sits for its words at 250 wpm (or your card pace, if faster) plus one second
+function playTitle() {
   phase = 'title'; playing = true; fpaused = false;
-  const spans = [...document.querySelectorAll('.hook .tw')], flash = $('#flash'); if (flash) flash.innerHTML = '';
-  (function step(i) {
-    if (!playing) return;
-    titleIdx = i;
-    spans.forEach((sp, j) => sp.className = 'tw' + (j < i ? ' done' : j === i ? ' cur' : ''));
-    if (i >= spans.length) { timers.push(setTimeout(() => { if (playing) play(); }, 500)); return; }
-    const w = spans[i].textContent; let ms = 60000 / (wpm * 0.8); if (w.length > 8) ms *= 1.2;
-    if (/[.!?:]$/.test(w)) ms += 280; else if (/[,;]$/.test(w)) ms += 120;
-    timers.push(setTimeout(() => step(i + 1), ms));
-  })(from || 0);
+  const flash = $('#flash'); if (flash) flash.innerHTML = '';
+  const n = (current.hook.match(/\S+/g) || []).length, ms = n / Math.max(HEAD_WPM, wpm / 0.95) * 60000 + 1000;     // follows your card pace as it climbs
+  timers.push(setTimeout(() => { if (playing) play(); }, ms));
 }
-function titleDone() { document.querySelectorAll('.hook .tw').forEach(sp => sp.className = 'tw done'); }
+function titleDone() {}
 function toggleFeedPause() {
   const card = $('.card'); if (!card || !current) return; const b = $('#fpause'), h = $('#hint');
   if (!fpaused) { fpaused = true; playing = false; clearTimers(); b.textContent = 'Play'; h.textContent = 'Paused'; return; }
   fpaused = false; b.textContent = 'Pause';
-  if (phase === 'title') playTitle(titleIdx); else if (phase === 'summary') { playing = true; play(wordPos); }
+  if (phase === 'title') playTitle(); else if (phase === 'summary') { playing = true; play(wordPos); }
   else { h.textContent = 'Swipe right to save, left to skip, up for next'; timers.push(setTimeout(() => { if (current) { markPass(current); next(); } }, AUTO_NEXT_MS)); }
 }
 function play(from) {
@@ -418,9 +412,8 @@ function orpEach(c) {                       // a focus letter in every word
   return `<div class="orpe">${c.split(' ').map(w => { const t = w.length; let k = t <= 1 ? 0 : t <= 5 ? 1 : t <= 9 ? 2 : t <= 13 ? 3 : 4;
     return `<span>${esc(w.slice(0, k))}<b>${esc(w[k] || '')}</b>${esc(w.slice(k + 1))}</span>`; }).join('')}</div>`;
 }
-function orpTight(c) {                      // normal spacing, alternating word colors, one red focus letter
-  const ws = c.split(' '), j = ws.join(''), t = j.length; let k = t <= 1 ? 0 : t <= 5 ? 1 : t <= 9 ? 2 : t <= 13 ? 3 : 4, pos = 0;
-  return `<div class="orpe tight">${ws.map((w, i) => { const h = [...w].map((ch, n) => (pos + n === k) ? `<b>${esc(ch)}</b>` : esc(ch)).join(''); pos += w.length; return `<span class="tw${i % 2}">${h}</span>`; }).join('')}</div>`;
+function orpTight(c) {                      // alternating word colors, normal spacing, a red hash mark above and below the center (no colored letter)
+  return `<div class="orpe tight">${c.split(' ').map((w, i) => `<span class="tw${i % 2}">${esc(w)}</span>`).join('')}</div>`;
 }
 const FUNC = new Set('a an the of to in on at by for from with and or but nor so as if than that this these those is are was were be been am it its his her their our your my he she they we you i not no into onto over under about after before'.split(' '));
 function phraseSize(pos, w) {              // chunk ends at a comma or sentence end, and never leaves a small function word dangling at the end
@@ -438,7 +431,7 @@ function params() {                          // workout: 2-minute cycles; pace c
   else if (sec < 60) f = 1.2 - 0.2 * (sec - 40) / 20;
   else if (sec < 100) { f = 1 + 0.2 * (sec - 60) / 40; w = W0 < 3 ? W0 + 1 : 2; }
   else f = 1.2 - 0.2 * (sec - 100) / 20;
-  const rot = rotation(), style = rot[cyc % rot.length]; if (style === 'single') w = 1;
+  const rot = rotation(), style = rot[cyc % rot.length]; if (style === 'single') w = 1; else w = Math.max(w, 2);      // a multi-word style always shows at least two words
   return { cyc, w, style, wpmNow: rd.base * f };
 }
 async function getText(id) {
@@ -527,7 +520,7 @@ function stylePanel(first) {
   const cur = new Set(rotation()), el = document.createElement('div'); el.id = 'rstyles';
   el.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px';
   el.innerHTML = `<div style="background:var(--card,#1c1c20);border-radius:18px;padding:18px;max-width:420px;width:100%"><div style="font-size:20px;font-weight:800;margin-bottom:4px">Reading styles</div>
-    <div style="color:var(--dim);font-size:14px;margin-bottom:10px;line-height:1.4">Tick the styles to rotate through (one per 2-minute cycle). Tick just one to always use it. Multi-word styles need two words per flash, which turns on once your pace passes 500 wpm and you say yes. You can change this any time with the Styles button.</div>
+    <div style="color:var(--dim);font-size:14px;margin-bottom:10px;line-height:1.4">Tick the styles to rotate through (one per 2-minute cycle). Tick just one to always use it. Any multi-word style shows at least two words per flash, even at a lower pace. Untick Single word to leave it out. You can change this any time with the Styles button.</div>
     ${STYLES.map(x => `<label style="display:flex;gap:12px;align-items:center;padding:9px 0;font-size:17px"><input type="checkbox" data-k="${x[0]}" ${cur.has(x[0]) ? 'checked' : ''} style="width:22px;height:22px"> ${x[1]}</label>`).join('')}
     <div style="display:flex;gap:10px;margin-top:12px"><button class="link" id="sty-done" style="flex:1;padding:12px;font-size:17px">Done</button><button class="link" id="sty-all" style="padding:12px">Tick all</button></div></div>`;
   $('#reader').appendChild(el);
@@ -665,7 +658,8 @@ function rhint() {
 function rshow(p) {
   const w = p ? p.w : CHUNK_WORDS; const c = rd.words.slice(rd.pos, rd.pos + w).join(' ');
   $('#rflash').innerHTML = (p && p.w > 1 && p.style === 'each') ? orpEach(c) : (p && p.w > 1 && (p.style === 'tight' || p.style === 'phrasec')) ? orpTight(c) : orp(c);
-  $('#rprog').style.width = (rd.pos / rd.words.length * 100) + '%'; rhint();
+  $('#rprog').style.width = (rd.pos / rd.words.length * 100) + '%';
+  if (rd.hintT == null || rd.t - rd.hintT >= 15000 || rd.t < rd.hintT) { rd.hintT = rd.t; rhint(); }      // the readout refreshes every 15 seconds so it stays still
 }
 function rstep() {
   try { rstep2(); } catch (e) { if (rd) { rd.playing = false; $('#rplay').textContent = 'Play'; } rmsg('Something went wrong: ' + esc(String(e && e.message || e)) + '<br>Tap Play to retry.'); }
