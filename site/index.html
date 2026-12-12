@@ -451,10 +451,12 @@ function params() {                          // workout: 2-minute cycles; pace c
   else if (sec < 60) f = 1.2 - 0.2 * (sec - 40) / 20;
   else if (sec < 100) f = 1 + 0.2 * (sec - 60) / 40;      // word count stays exactly as ticked
   else f = 1.2 - 0.2 * (sec - 100) / 20;
-  return { cyc, w, o, key: DIMS.map(d => o[d.k]).join('/'), wpmNow: rd.base * f };
+  const warm = Math.min(1, 0.75 + 0.25 * Math.max(0, rd.t - (rd.artT0 || 0)) / 45000);      // each article starts at 75% of the pace and climbs back over 45 seconds
+  return { cyc, w, o, key: DIMS.map(d => o[d.k]).join('/'), wpmNow: rd.base * f * warm };
 }
-const hueCols = (d, sh) => ({ fa0: 'hsl(45,100%,72%)', fa1: `hsl(${Math.round(45 + d * 1.55)},100%,${Math.round(72 - sh * 0.32)}%)`, tw1: `hsl(199,${Math.round(d)}%,${Math.round(100 - d * 0.25 - sh * 0.2)}%)` });      // d: 0 = same hue, 100 = amber to light blue; sh: how much darker the second color is
-function hueVars(el) { const c = hueCols(+store.get('hue', 100), +store.get('shade', 0)); for (const k in c) el.style.setProperty('--' + k, c[k]); }
+const HUE_TO = [['Red', 5], ['Yellow', 62], ['Green', 125], ['Light blue', 200], ['Purple', 275], ['Pink', 330]];
+const hueCols = (d, sh, to) => ({ fa0: 'hsl(45,100%,72%)', fa1: `hsl(${Math.round(45 + (to - 45) * d / 100)},100%,${Math.round(72 - sh * 0.32)}%)`, tw1: `hsl(${to},${Math.round(d)}%,${Math.round(100 - d * 0.25 - sh * 0.2)}%)` });      // d: 0 = same hue, 100 = amber to light blue; sh: how much darker the second color is
+function hueVars(el) { const c = hueCols(+store.get('hue', 100), +store.get('shade', 0), +store.get('hueTo', 200)); for (const k in c) el.style.setProperty('--' + k, c[k]); }
 const takeOf = p => p.o.words === 'phrase' && p.w > 1 ? phraseSize(rd.pos, p.w) : p.w;
 function renderChunk(ws, o, fn) {
   const n = ws.length, fi = n < 2 ? 0 : Math.floor((n - 1) / 2);
@@ -560,15 +562,19 @@ function stylePanel(first) {
     <div style="color:var(--dim);font-size:14px;margin-bottom:6px;line-height:1.4">Tick what you want to try in each group. Every 2 minutes the reader moves to the next combination of your ticks. Tick one in a group to fix it. You can change this any time with the Styles button.</div>
     ${DIMS.map(d => { const cur = new Set(dimSel(d)); return `<div style="margin-top:10px;font-weight:700;font-size:15px">${d.t}</div>` + d.o.map(x => `<label style="display:flex;gap:12px;align-items:center;padding:6px 0;font-size:16px"><input type="checkbox" data-d="${d.k}" data-k="${x[0]}" ${cur.has(x[0]) ? 'checked' : ''} style="width:22px;height:22px;flex:none"> ${x[1]}</label>`).join(''); }).join('')}
     <div style="margin-top:14px;font-weight:700;font-size:15px">Color difference</div>
+    <div style="color:var(--dim);font-size:13px;margin:2px 0 6px">Direction: which color the second flash heads toward from the base amber.</div>
+    <div id="sty-to" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${HUE_TO.map(x => `<button class="link" data-to="${x[1]}" style="padding:7px 10px;font-size:14px;border:2px solid transparent;color:hsl(${x[1]},100%,72%)">${x[0]}</button>`).join('')}</div>
     <div style="color:var(--dim);font-size:13px;margin:2px 0 6px">Hue: left keeps the same color, right goes the full way from amber to light blue.</div>
     <input type="range" id="sty-hue" min="0" max="100" value="${store.get('hue', 100)}" style="width:100%">
     <div style="color:var(--dim);font-size:13px;margin:10px 0 6px">Shade: left keeps the same brightness, right makes the second color noticeably darker. With Hue at the left, this gives plain shades of amber.</div>
     <input type="range" id="sty-shade" min="0" max="100" value="${store.get('shade', 0)}" style="width:100%"><div style="display:flex;gap:8px;margin-top:6px"><span id="sw0" style="flex:1;border-radius:8px;padding:6px;text-align:center;font-weight:700">Flash one</span><span id="sw1" style="flex:1;border-radius:8px;padding:6px;text-align:center;font-weight:700">Flash two</span></div>
     <div style="display:flex;gap:10px;margin-top:14px"><button class="link" id="sty-done" style="flex:1;padding:12px;font-size:17px">Done</button><button class="link" id="sty-all" style="padding:12px">Reset</button></div></div>`;
   $('#reader').appendChild(el);
-  const sw = () => { const c = hueCols(+$('#sty-hue').value, +$('#sty-shade').value); $('#sw0').style.color = c.fa0; $('#sw1').style.color = c.fa1; }; $('#sty-hue').oninput = $('#sty-shade').oninput = sw; sw();
-  $('#sty-all').onclick = () => { $('#sty-hue').value = 100; $('#sty-shade').value = 0; sw(); el.querySelectorAll('input[type=checkbox]').forEach(i => { const d = DIMS.find(x => x.k === i.dataset.d); i.checked = d.d.includes(i.dataset.k); }); };
-  $('#sty-done').onclick = () => { const rs = {}; DIMS.forEach(d => { const r = [...el.querySelectorAll(`input[data-d="${d.k}"]:checked`)].map(i => i.dataset.k); if (r.length) rs[d.k] = r; }); store.set('rs', rs); store.set('hue', +$('#sty-hue').value); store.set('shade', +$('#sty-shade').value); store.set('styleAsked', true); el.remove(); const mc = $('#mk-choose'); if (mc) { mc.textContent = 'Saved'; mc.disabled = true; const mk = $('#mk-keep'); if (mk) mk.style.display = 'none'; } if (rd && was && !rd.shown && !rd.prompt) { rd.playing = true; $('#rplay').textContent = 'Pause'; rstep(); } };
+  let hto = +store.get('hueTo', 200); const markTo = () => $('#sty-to').querySelectorAll('button').forEach(b => b.style.borderColor = +b.dataset.to === hto ? '#fff' : 'transparent'); markTo();
+  $('#sty-to').querySelectorAll('button').forEach(b => b.onclick = () => { hto = +b.dataset.to; markTo(); sw(); });
+  const sw = () => { const c = hueCols(+$('#sty-hue').value, +$('#sty-shade').value, hto); $('#sw0').style.color = c.fa0; $('#sw1').style.color = c.fa1; }; $('#sty-hue').oninput = $('#sty-shade').oninput = sw; sw();
+  $('#sty-all').onclick = () => { $('#sty-hue').value = 100; $('#sty-shade').value = 0; hto = 200; markTo(); sw(); el.querySelectorAll('input[type=checkbox]').forEach(i => { const d = DIMS.find(x => x.k === i.dataset.d); i.checked = d.d.includes(i.dataset.k); }); };
+  $('#sty-done').onclick = () => { const rs = {}; DIMS.forEach(d => { const r = [...el.querySelectorAll(`input[data-d="${d.k}"]:checked`)].map(i => i.dataset.k); if (r.length) rs[d.k] = r; }); store.set('rs', rs); store.set('hue', +$('#sty-hue').value); store.set('shade', +$('#sty-shade').value); store.set('hueTo', hto); store.set('styleAsked', true); el.remove(); const mc = $('#mk-choose'); if (mc) { mc.textContent = 'Saved'; mc.disabled = true; const mk = $('#mk-keep'); if (mk) mk.style.display = 'none'; } if (rd && was && !rd.shown && !rd.prompt) { rd.playing = true; $('#rplay').textContent = 'Pause'; rstep(); } };
 }
 function bail(force) {
   if (!blk || !rd || rd.shown || rd.prompt) return;
@@ -594,7 +600,7 @@ function confirmSkip(avail, need) {
 }
 function newSession(words, item) {
   return { id: item.id, item, words, pos: 0, playing: false, timer: null, workout: store.get('workout', true), base: store.get(baseKey(), wpm), t: 0, cyc: 0,
-           slowed: false, top: 0, wordsRead: 0, styleSeen: new Set(), shown: false, prompt: false, last: null };
+           slowed: false, artT0: 0, top: 0, wordsRead: 0, styleSeen: new Set(), shown: false, prompt: false, last: null };
 }
 
 // one article, from Saved
@@ -654,7 +660,7 @@ async function blockIntro() {
 }
 function loadBlockArticle() {
   const it = blk.queue[blk.idx], text = textCache.get(it.id) || '';
-  rd.words = text.split(/\s+/).filter(Boolean); rd.pos = 0; rd.id = it.id; rd.item = it; rd.shown = false;
+  rd.words = text.split(/\s+/).filter(Boolean); rd.pos = 0; rd.id = it.id; rd.item = it; rd.shown = false; rd.artT0 = rd.t;
   $('#rtitle').textContent = it.hook; $('#rlink').href = it.link; $('#rlink').style.display = '';
   const bb = $('#rbail'); bb.style.display = ''; bb.textContent = 'Next article'; bb.disabled = false;
   $('#rflash').innerHTML = `<div style="text-align:center;font-size:20px;line-height:1.4;color:var(--dim)">Article ${blk.idx + 1} of ${blk.queue.length}<br><span style="color:var(--ink);font-weight:700">${esc(it.hook)}</span></div>`;
