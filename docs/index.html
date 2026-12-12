@@ -27,6 +27,7 @@
   .meta { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:rgba(255,255,255,.75); }
   .chip { background:rgba(255,255,255,.14); border-radius:999px; padding:4px 10px; }
   .hook { font-size:clamp(24px,6.4vw,34px); line-height:1.12; font-weight:800; margin:16px 0 10px; letter-spacing:-.01em; }
+  .card .hook { color:#ffe2a8; }
   .hook .tw { opacity:1; transition:opacity .12s, color .12s; } .hook .tw.cur { opacity:1; color:#fff; background:rgba(255,209,102,.38); border-radius:6px; box-shadow:0 0 0 3px rgba(255,209,102,.38); }
   .hook .tw.done { opacity:1; color:#ffd166; }
   #fpause { width:100%; padding:13px; font-size:17px; font-weight:700; border-radius:14px; border:0; background:rgba(255,255,255,.14); color:var(--ink); margin-top:8px; }
@@ -44,6 +45,13 @@
   .orpl span::before, .orpl span::after { content:''; position:absolute; left:50%; width:2px; height:14px; margin-left:-1px; background:rgba(255,77,77,.85); }
   .orpl span::before { top:-26px; } .orpl span::after { bottom:-26px; }
   .orpe b { color:#ff4d4d; font-weight:800; }
+  .rcg { display:grid; grid-template-columns:1fr auto 1fr; align-items:baseline; width:100%; white-space:pre; font-size:clamp(22px,7vw,34px); font-weight:600; }
+  .rcg.big { font-size:clamp(30px,9vw,44px); } .rcg .pre { text-align:right; } .rcg .post { text-align:left; }
+  .rcr { display:flex; gap:.45em; justify-content:center; white-space:nowrap; font-size:clamp(22px,7vw,34px); font-weight:600; } .rcr.big { font-size:clamp(30px,9vw,44px); }
+  .rcs { display:flex; flex-direction:column; gap:.85em; width:100%; font-size:clamp(22px,7vw,34px); font-weight:600; line-height:1; } .rcs .w.tk::before { top:-20px; height:11px; } .rcs .w.tk::after { bottom:-20px; height:11px; } .rcs .ln { text-align:center; white-space:nowrap; }
+  .fade { animation:rcf .09s ease-out; } @keyframes rcf { from { opacity:0 } to { opacity:1 } }
+  .w.tw0 { color:#fff; } .w.tw1 { color:#7fd4ff; } .w.red { color:#ff4d4d; font-weight:800; } .w.dm { opacity:.4; }
+  .w.tk { position:relative; } .w.tk::before, .w.tk::after { content:''; position:absolute; left:50%; width:2px; height:14px; margin-left:-1px; background:rgba(255,77,77,.85); } .w.tk::before { top:-26px; } .w.tk::after { bottom:-26px; }
   .desk { display:none; }
   @media (hover:hover) and (pointer:fine) { .desk { display:flex; justify-content:space-between; gap:10px; margin-top:8px; } .desk button { background:rgba(255,255,255,.12); color:var(--ink); border:0; border-radius:12px; padding:9px 16px; font-size:14px; font-weight:600; } }
   .prog { height:4px; background:rgba(255,255,255,.15); border-radius:2px; overflow:hidden; margin:6px 0 10px; }
@@ -422,17 +430,44 @@ function phraseSize(pos, w) {              // chunk ends at a comma or sentence 
   while (n > 1 && pos + n < ws.length && FUNC.has(ws[pos + n - 1].toLowerCase().replace(/[^a-z']/g, '')) && !/[.!?,;:]$/.test(ws[pos + n - 1])) n--;
   return n;
 }
-const STYLES = [['single', 'Single word'], ['mid', 'Group with one mark'], ['each', 'A red letter in each word'], ['tight', 'Alternating colors'], ['phrase', 'Phrase-aware groups'], ['phrasec', 'Phrase-aware with colors']];
-const rotation = () => { const r = (store.get('styles', null) || []).filter(k => STYLES.some(x => x[0] === k)); return r.length ? r : STYLES.map(x => x[0]); };
+const DIMS = [
+  { k: 'words', t: 'Words per flash', d: ['single', 'two', 'three', 'phrase'], o: [['single', 'One word'], ['two', 'Two words'], ['three', 'Three words'], ['phrase', 'Phrase-aware groups (up to three)']] },
+  { k: 'mark', t: 'Focus mark', d: ['letter'], o: [['letter', 'Red letter with center marks'], ['hash', 'Center marks only, no colored letter'], ['each', 'Red letter in each word'], ['none', 'No mark']] },
+  { k: 'alt', t: 'Alternate word colors', d: ['off'], o: [['off', 'Off'], ['on', 'On']] },
+  { k: 'dim', t: 'Dim the neighbors of the focus word', d: ['off'], o: [['off', 'Off'], ['on', 'On']] },
+  { k: 'dur', t: 'Timing', d: ['scaled'], o: [['scaled', 'Scale to group length (steady words per minute)'], ['fixed', 'Same time for every flash']] },
+  { k: 'pos', t: 'Position', d: ['fixed'], o: [['fixed', 'Fixed focus point'], ['centered', 'Group centered']] },
+  { k: 'stack', t: 'Layout', d: ['row'], o: [['row', 'Side by side'], ['stack', 'Stacked, one word per line']] },
+  { k: 'fade', t: 'Transition', d: ['cut'], o: [['cut', 'Hard cut'], ['fade', 'Quick fade']] },
+];
+const dimSel = d => { const r = ((store.get('rs', {}) || {})[d.k] || []).filter(v => d.o.some(x => x[0] === v)); return r.length ? r : d.d; };
+const DEFO = Object.fromEntries(DIMS.map(d => [d.k, d.d[0]]));
 function params() {                          // workout: 2-minute cycles; pace climbs 20%, eases back, then one more word at a time
-  const t = rd.t, cyc = Math.floor(t / 120000), sec = (t % 120000) / 1000, W0 = wlevel(rd.base);
+  const t = rd.t, cyc = Math.floor(t / 120000), sec = (t % 120000) / 1000;
+  let rem = cyc; const o = {}; for (const d of DIMS) { const sel = dimSel(d); o[d.k] = sel[rem % sel.length]; rem = Math.floor(rem / sel.length); }   // each cycle moves through the ticked combinations
+  const W0 = { single: 1, two: 2, three: 3, phrase: 3 }[o.words];
   let f, w = W0;
   if (sec < 40) f = 1 + 0.2 * sec / 40;
   else if (sec < 60) f = 1.2 - 0.2 * (sec - 40) / 20;
-  else if (sec < 100) { f = 1 + 0.2 * (sec - 60) / 40; w = W0 < 3 ? W0 + 1 : 2; }
+  else if (sec < 100) { f = 1 + 0.2 * (sec - 60) / 40; if (o.words !== 'single') w = W0 < 3 ? W0 + 1 : 2; }
   else f = 1.2 - 0.2 * (sec - 100) / 20;
-  const rot = rotation(), style = rot[cyc % rot.length]; if (style === 'single') w = 1; else w = Math.max(w, 2);      // a multi-word style always shows at least two words
-  return { cyc, w, style, wpmNow: rd.base * f };
+  return { cyc, w, o, key: DIMS.map(d => o[d.k]).join('/'), wpmNow: rd.base * f };
+}
+const takeOf = p => p.o.words === 'phrase' && p.w > 1 ? phraseSize(rd.pos, p.w) : p.w;
+function renderChunk(ws, o) {
+  const n = ws.length, fi = n < 2 ? 0 : Math.floor((n - 1) / 2);
+  const cl = i => 'w' + (o.alt === 'on' ? ' tw' + (i % 2) : '') + (o.dim === 'on' && n > 1 && i !== fi ? ' dm' : '');
+  const kOf = w => { const t = w.length, k = t <= 1 ? 0 : t <= 5 ? 1 : t <= 9 ? 2 : t <= 13 ? 3 : 4; return Math.min(k, Math.max(0, t - 1)); };
+  const lc = i => o.mark === 'each' ? 'red' : i !== fi ? '' : o.mark === 'letter' ? 'red tk' : o.mark === 'hash' ? 'tk' : '';
+  const fr = (t, i) => t ? `<span class="${cl(i)}">${esc(t)}</span>` : '';
+  const lt = (w, i) => `<span class="${cl(i)} ${lc(i)}">${esc(w[kOf(w)] || '')}</span>`;
+  const whole = (w, i) => fr(w.slice(0, kOf(w)), i) + lt(w, i) + fr(w.slice(kOf(w) + 1), i), wd = (w, i) => `<span class="wd">${whole(w, i)}</span>`;
+  const big = n === 1 ? ' big' : '', fd = o.fade === 'fade' ? ' fade' : '';
+  if (o.stack === 'stack' && n > 1) return `<div class="rcs${fd}">${ws.map((w, i) => o.pos === 'fixed' ? `<div class="rcg"><span class="pre">${fr(w.slice(0, kOf(w)), i)}</span><span>${lt(w, i)}</span><span class="post">${fr(w.slice(kOf(w) + 1), i)}</span></div>` : `<div class="ln">${whole(w, i)}</div>`).join('')}</div>`;
+  if (o.pos === 'fixed') { const f = ws[fi], k = kOf(f);
+    const pre = ws.slice(0, fi).map((w, i) => whole(w, i) + ' ').join('') + fr(f.slice(0, k), fi), post = fr(f.slice(k + 1), fi) + ws.slice(fi + 1).map((w, i) => ' ' + whole(w, fi + 1 + i)).join('');
+    return `<div class="rcg${big}${fd}"><span class="pre">${pre}</span><span>${lt(f, fi)}</span><span class="post">${post}</span></div>`; }
+  return `<div class="rcr${big}${fd}">${ws.map(wd).join('')}</div>`;
 }
 async function getText(id) {
   if (textCache.has(id)) return { text: textCache.get(id) };
@@ -517,15 +552,15 @@ function readerShell(title, link) {
 }
 function stylePanel(first) {
   const was = rd && rd.playing; if (rd && was) { rd.playing = false; clearTimeout(rd.timer); $('#rplay').textContent = 'Play'; }
-  const cur = new Set(rotation()), el = document.createElement('div'); el.id = 'rstyles';
-  el.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px';
-  el.innerHTML = `<div style="background:var(--card,#1c1c20);border-radius:18px;padding:18px;max-width:420px;width:100%"><div style="font-size:20px;font-weight:800;margin-bottom:4px">Reading styles</div>
-    <div style="color:var(--dim);font-size:14px;margin-bottom:10px;line-height:1.4">Tick the styles to rotate through (one per 2-minute cycle). Tick just one to always use it. Any multi-word style shows at least two words per flash, even at a lower pace. Untick Single word to leave it out. You can change this any time with the Styles button.</div>
-    ${STYLES.map(x => `<label style="display:flex;gap:12px;align-items:center;padding:9px 0;font-size:17px"><input type="checkbox" data-k="${x[0]}" ${cur.has(x[0]) ? 'checked' : ''} style="width:22px;height:22px"> ${x[1]}</label>`).join('')}
-    <div style="display:flex;gap:10px;margin-top:12px"><button class="link" id="sty-done" style="flex:1;padding:12px;font-size:17px">Done</button><button class="link" id="sty-all" style="padding:12px">Tick all</button></div></div>`;
+  const el = document.createElement('div'); el.id = 'rstyles';
+  el.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:50;display:flex;align-items:center;justify-content:center;padding:14px';
+  el.innerHTML = `<div style="background:var(--card,#1c1c20);border-radius:18px;padding:16px;max-width:440px;width:100%;max-height:92vh;overflow:auto"><div style="font-size:20px;font-weight:800;margin-bottom:4px">Reading styles</div>
+    <div style="color:var(--dim);font-size:14px;margin-bottom:6px;line-height:1.4">Tick what you want to try in each group. Every 2 minutes the reader moves to the next combination of your ticks. Tick one in a group to fix it. You can change this any time with the Styles button.</div>
+    ${DIMS.map(d => { const cur = new Set(dimSel(d)); return `<div style="margin-top:10px;font-weight:700;font-size:15px">${d.t}</div>` + d.o.map(x => `<label style="display:flex;gap:12px;align-items:center;padding:6px 0;font-size:16px"><input type="checkbox" data-d="${d.k}" data-k="${x[0]}" ${cur.has(x[0]) ? 'checked' : ''} style="width:22px;height:22px;flex:none"> ${x[1]}</label>`).join(''); }).join('')}
+    <div style="display:flex;gap:10px;margin-top:14px"><button class="link" id="sty-done" style="flex:1;padding:12px;font-size:17px">Done</button><button class="link" id="sty-all" style="padding:12px">Reset</button></div></div>`;
   $('#reader').appendChild(el);
-  $('#sty-all').onclick = () => el.querySelectorAll('input').forEach(i => i.checked = true);
-  $('#sty-done').onclick = () => { const r = [...el.querySelectorAll('input:checked')].map(i => i.dataset.k); store.set('styles', r.length ? r : STYLES.map(x => x[0])); store.set('styleAsked', true); el.remove(); const mc = $('#mk-choose'); if (mc) { mc.textContent = 'Saved'; mc.disabled = true; const mk = $('#mk-keep'); if (mk) mk.style.display = 'none'; } if (rd && was && !rd.shown && !rd.prompt) { rd.playing = true; $('#rplay').textContent = 'Pause'; rstep(); } };
+  $('#sty-all').onclick = () => el.querySelectorAll('input').forEach(i => { const d = DIMS.find(x => x.k === i.dataset.d); i.checked = d.d.includes(i.dataset.k); });
+  $('#sty-done').onclick = () => { const rs = {}; DIMS.forEach(d => { const r = [...el.querySelectorAll(`input[data-d="${d.k}"]:checked`)].map(i => i.dataset.k); if (r.length) rs[d.k] = r; }); store.set('rs', rs); store.set('styleAsked', true); el.remove(); const mc = $('#mk-choose'); if (mc) { mc.textContent = 'Saved'; mc.disabled = true; const mk = $('#mk-keep'); if (mk) mk.style.display = 'none'; } if (rd && was && !rd.shown && !rd.prompt) { rd.playing = true; $('#rplay').textContent = 'Pause'; rstep(); } };
 }
 function bail(force) {
   if (!blk || !rd || rd.shown || rd.prompt) return;
@@ -656,8 +691,8 @@ function rhint() {
   $('#rhint').textContent = `${Math.round(rd.workout ? (rd.last ? rd.last.wpmNow : rd.base) : wpm)} wpm - ${p.w} word${p.w > 1 ? 's' : ''} - ${m}:${sc}${tgt} - word ${Math.min(rd.pos + 1, rd.words.length)} of ${rd.words.length}${sw}`;
 }
 function rshow(p) {
-  const w = p ? p.w : CHUNK_WORDS; const c = rd.words.slice(rd.pos, rd.pos + w).join(' ');
-  $('#rflash').innerHTML = (p && p.w > 1 && p.style === 'each') ? orpEach(c) : (p && p.w > 1 && (p.style === 'tight' || p.style === 'phrasec')) ? orpTight(c) : orp(c);
+  if (!p) p = rd.last || { w: CHUNK_WORDS, o: { ...DEFO, words: CHUNK_WORDS > 1 ? 'two' : 'single' } };
+  $('#rflash').innerHTML = renderChunk(rd.words.slice(rd.pos, rd.pos + takeOf(p)), p.o);
   $('#rprog').style.width = (rd.pos / rd.words.length * 100) + '%';
   if (rd.hintT == null || rd.t - rd.hintT >= 15000 || rd.t < rd.hintT) { rd.hintT = rd.t; rhint(); }      // the readout refreshes every 15 seconds so it stays still
 }
@@ -668,14 +703,16 @@ function rstep2() {
   if (!rd || !rd.playing) return;
   if (blk && !blk.over && rd.t >= blk.targetMs) { blk.over = true; return targetPrompt(); }
   if (rd.pos >= rd.words.length) return articleDone();
-  const p = rd.workout ? params() : { cyc: rd.cyc, w: CHUNK_WORDS, style: 'mid', wpmNow: wpm };
+  const p = rd.workout ? params() : { cyc: rd.cyc, w: CHUNK_WORDS, o: { ...DEFO, words: CHUNK_WORDS > 1 ? 'two' : 'single' }, key: 'manual', wpmNow: wpm };
   if (rd.workout && p.cyc > rd.cyc) { if (!rd.slowed) rd.base *= 1.02; rd.slowed = false; rd.cyc = p.cyc; store.set(baseKey(), Math.round(rd.base)); }
-  rd.last = p; rd.top = Math.max(rd.top, p.wpmNow); rd.styleSeen.add(p.style);
+  rd.last = p; rd.top = Math.max(rd.top, p.wpmNow); rd.styleSeen.add(p.key);
   rshow(p); if (!blk) store.set('pos_' + rd.id, rd.pos);
-  const take = (p.w > 1 && (p.style === 'phrase' || p.style === 'phrasec')) ? phraseSize(rd.pos, p.w) : p.w;
+  const take = takeOf(p);
   const c = rd.words.slice(rd.pos, rd.pos + take).join(' '); const n = Math.min(take, rd.words.length - rd.pos);
-  let ms = n / p.wpmNow * 60000; const longest = Math.max(...c.split(' ').map(x => x.length)); if (longest > 8) ms *= 1.2;
-  if (/[.!?]["”’)]?$/.test(c)) ms += 280; else if (/[,;:]$/.test(c)) ms += 120;
+  let ms;
+  if (p.o.dur === 'fixed') ms = p.w / p.wpmNow * 60000;                 // same time for every flash
+  else { ms = n / p.wpmNow * 60000; const longest = Math.max(...c.split(' ').map(x => x.length)); if (longest > 8) ms *= 1.2;
+    if (/[.!?]["”’)]?$/.test(c)) ms += 280; else if (/[,;:]$/.test(c)) ms += 120; }
   rd.t += ms; rd.wordsRead += n; rd.pos += n; rd.timer = setTimeout(rstep, ms);
 }
 function endBlock(finished) {
@@ -683,7 +720,7 @@ function endBlock(finished) {
   if (rd.workout) store.set(baseKey(), Math.round(rd.base));
   const mins = rd.t / 60000, avg = mins > 0 ? Math.round(rd.wordsRead / mins) : 0;
   const askMark = rd.workout && rd.styleSeen.size >= 2 && !store.get('styleAsked', false);
-  const askTwo = rd.workout && store.get('two', '') !== 'yes' && rd.base >= store.get('twoAskAt', 500);
+  const askTwo = false;
   const f = $('#rflash'); f.style = ''; f.className = 'flash'; $('#rprog').style.width = '100%';
   const bl = blk ? `<br>Articles finished: ${blk.finished}, skipped: ${blk.skipped}` : '';
   f.innerHTML = `<div style="text-align:center;font-size:18px;line-height:1.5;font-weight:500">
@@ -691,8 +728,8 @@ function endBlock(finished) {
     ${rd.wordsRead} words in ${mins.toFixed(1)} min${bl}<br>Average ${avg} wpm${rd.workout ? `, top ${Math.round(rd.top)} wpm<br>Next time starts at ${Math.round(rd.base)} wpm` : ''}
     ${askTwo ? `<div style="margin-top:16px;color:var(--dim)">Your base pace is ${Math.round(rd.base)} wpm. Make two words per flash your default?</div>
     <div style="display:flex;gap:10px;justify-content:center;margin-top:8px"><button class="link" id="two-y">Yes, two words</button><button class="link" id="two-n">Not yet</button></div>` : ''}
-    ${askMark ? `<div style="margin-top:16px;color:var(--dim);line-height:1.4">You have now seen the reading styles. Choose which ones to keep in your rotation: all of them, a few, or just one.</div>
-    <div style="display:flex;gap:10px;justify-content:center;margin-top:8px"><button class="link" id="mk-choose">Choose styles</button><button class="link" id="mk-keep">Keep all rotating</button></div>` : ''}</div>`;
+    ${askMark ? `<div style="margin-top:16px;color:var(--dim);line-height:1.4">You have now seen your reading styles. Open Styles to choose which options stay in your rotation.</div>
+    <div style="display:flex;gap:10px;justify-content:center;margin-top:8px"><button class="link" id="mk-choose">Open Styles</button><button class="link" id="mk-keep">Keep all rotating</button></div>` : ''}</div>`;
   if (askTwo) {
     $('#two-y').onclick = () => { store.set('two', 'yes'); $('#two-y').textContent = 'Saved'; };
     $('#two-n').onclick = () => { store.set('twoAskAt', Math.floor(rd.base / 100) * 100 + 100); $('#two-n').textContent = 'OK, I will ask again later'; };
