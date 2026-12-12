@@ -50,7 +50,7 @@
   .rcr { display:flex; gap:.45em; justify-content:center; white-space:nowrap; font-size:clamp(22px,7vw,34px); font-weight:600; } .rcr.big { font-size:clamp(30px,9vw,44px); }
   .rcs { display:flex; flex-direction:column; gap:.85em; width:100%; font-size:clamp(22px,7vw,34px); font-weight:600; line-height:1; } .rcs .w.tk::before { top:-20px; height:11px; } .rcs .w.tk::after { bottom:-20px; height:11px; } .rcs .ln { text-align:center; white-space:nowrap; }
   .fade { animation:rcf .09s ease-out; } @keyframes rcf { from { opacity:0 } to { opacity:1 } }
-  .w.tw0 { color:#fff; } .w.tw1 { color:#7fd4ff; } .w.red { color:#ff4d4d; font-weight:800; } .w.dm { opacity:.4; }
+  .w.fa0 { color:#ffd166; } .w.fa1 { color:#7fd4ff; } .w.tw0 { color:#fff; } .w.tw1 { color:#7fd4ff; } .w.red { color:#ff4d4d; font-weight:800; } .w.dm { opacity:.4; }
   .w.tk { position:relative; } .w.tk::before, .w.tk::after { content:''; position:absolute; left:50%; width:2px; height:14px; margin-left:-1px; background:rgba(255,77,77,.85); } .w.tk::before { top:-26px; } .w.tk::after { bottom:-26px; }
   .desk { display:none; }
   @media (hover:hover) and (pointer:fine) { .desk { display:flex; justify-content:space-between; gap:10px; margin-top:8px; } .desk button { background:rgba(255,255,255,.12); color:var(--ink); border:0; border-radius:12px; padding:9px 16px; font-size:14px; font-weight:600; } }
@@ -433,7 +433,7 @@ function phraseSize(pos, w) {              // chunk ends at a comma or sentence 
 const DIMS = [
   { k: 'words', t: 'Words per flash', d: ['single', 'two', 'three', 'phrase'], o: [['single', 'One word'], ['two', 'Two words'], ['three', 'Three words'], ['phrase', 'Phrase-aware groups (up to three)']] },
   { k: 'mark', t: 'Focus mark', d: ['letter'], o: [['letter', 'Red letter with center marks'], ['hash', 'Center marks only, no colored letter'], ['each', 'Red letter in each word'], ['none', 'No mark']] },
-  { k: 'alt', t: 'Alternate word colors', d: ['off'], o: [['off', 'Off'], ['on', 'On']] },
+  { k: 'alt', t: 'Alternate word colors', d: ['off'], o: [['off', 'Off'], ['on', 'Alternate colors between words'], ['flash', 'Alternate colors between flashes (each flash one color)']] },
   { k: 'dim', t: 'Dim the neighbors of the focus word', d: ['off'], o: [['off', 'Off'], ['on', 'On']] },
   { k: 'dur', t: 'Timing', d: ['scaled'], o: [['scaled', 'Scale to group length (steady words per minute)'], ['fixed', 'Same time for every flash']] },
   { k: 'pos', t: 'Position', d: ['fixed'], o: [['fixed', 'Fixed focus point'], ['centered', 'Group centered']] },
@@ -454,9 +454,9 @@ function params() {                          // workout: 2-minute cycles; pace c
   return { cyc, w, o, key: DIMS.map(d => o[d.k]).join('/'), wpmNow: rd.base * f };
 }
 const takeOf = p => p.o.words === 'phrase' && p.w > 1 ? phraseSize(rd.pos, p.w) : p.w;
-function renderChunk(ws, o) {
+function renderChunk(ws, o, fn) {
   const n = ws.length, fi = n < 2 ? 0 : Math.floor((n - 1) / 2);
-  const cl = i => 'w' + (o.alt === 'on' ? ' tw' + (i % 2) : '') + (o.dim === 'on' && n > 1 && i !== fi ? ' dm' : '');
+  const cl = i => 'w' + (o.alt === 'on' ? ' tw' + (i % 2) : o.alt === 'flash' ? ' fa' + ((fn || 0) % 2) : '') + (o.dim === 'on' && n > 1 && i !== fi ? ' dm' : '');
   const kOf = w => { const t = w.length, k = t <= 1 ? 0 : t <= 5 ? 1 : t <= 9 ? 2 : t <= 13 ? 3 : 4; return Math.min(k, Math.max(0, t - 1)); };
   const lc = i => o.mark === 'each' ? 'red' : i !== fi ? '' : o.mark === 'letter' ? 'red tk' : o.mark === 'hash' ? 'tk' : '';
   const fr = (t, i) => t ? `<span class="${cl(i)}">${esc(t)}</span>` : '';
@@ -692,7 +692,7 @@ function rhint() {
 }
 function rshow(p) {
   if (!p) p = rd.last || { w: CHUNK_WORDS, o: { ...DEFO, words: CHUNK_WORDS > 1 ? 'two' : 'single' } };
-  $('#rflash').innerHTML = renderChunk(rd.words.slice(rd.pos, rd.pos + takeOf(p)), p.o);
+  $('#rflash').innerHTML = renderChunk(rd.words.slice(rd.pos, rd.pos + takeOf(p)), p.o, rd.fn);
   $('#rprog').style.width = (rd.pos / rd.words.length * 100) + '%';
   if (rd.hintT == null || rd.t - rd.hintT >= 15000 || rd.t < rd.hintT) { rd.hintT = rd.t; rhint(); }      // the readout refreshes every 15 seconds so it stays still
 }
@@ -705,7 +705,7 @@ function rstep2() {
   if (rd.pos >= rd.words.length) return articleDone();
   const p = rd.workout ? params() : { cyc: rd.cyc, w: CHUNK_WORDS, o: { ...DEFO, words: CHUNK_WORDS > 1 ? 'two' : 'single' }, key: 'manual', wpmNow: wpm };
   if (rd.workout && p.cyc > rd.cyc) { if (!rd.slowed) rd.base *= 1.02; rd.slowed = false; rd.cyc = p.cyc; store.set(baseKey(), Math.round(rd.base)); }
-  rd.last = p; rd.top = Math.max(rd.top, p.wpmNow); rd.styleSeen.add(p.key);
+  rd.fn = (rd.fn || 0) + 1; rd.last = p; rd.top = Math.max(rd.top, p.wpmNow); rd.styleSeen.add(p.key);
   rshow(p); if (!blk) store.set('pos_' + rd.id, rd.pos);
   const take = takeOf(p);
   const c = rd.words.slice(rd.pos, rd.pos + take).join(' '); const n = Math.min(take, rd.words.length - rd.pos);
