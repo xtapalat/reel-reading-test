@@ -27,6 +27,9 @@
   .meta { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:rgba(255,255,255,.75); }
   .chip { background:rgba(255,255,255,.14); border-radius:999px; padding:4px 10px; }
   .hook { font-size:clamp(24px,6.4vw,34px); line-height:1.12; font-weight:800; margin:16px 0 10px; letter-spacing:-.01em; }
+  .hook .tw { opacity:.35; transition:opacity .12s, color .12s; } .hook .tw.cur { opacity:1; color:#fff; background:rgba(255,209,102,.38); border-radius:6px; box-shadow:0 0 0 3px rgba(255,209,102,.38); }
+  .hook .tw.done { opacity:1; color:#ffd166; }
+  #fpause { width:100%; padding:13px; font-size:17px; font-weight:700; border-radius:14px; border:0; background:rgba(255,255,255,.14); color:var(--ink); margin-top:8px; }
   .flash { flex:1; display:flex; align-items:center; justify-content:center; text-align:center; font-size:clamp(28px,8vw,40px); font-weight:700; line-height:1.15; padding:0 6px; min-height:90px; }
   .full { flex:1; overflow:auto; font-size:18px; line-height:1.5; color:#ecebf3; padding:6px 2px; touch-action:pan-y; }
   .orp { display:grid; grid-template-columns:1fr auto 1fr; align-items:baseline; width:100%; white-space:nowrap; font-size:clamp(30px,9vw,44px); font-weight:600; letter-spacing:.01em; }
@@ -36,6 +39,10 @@
   .orp .fc::before, .orp .fc::after { content:''; position:absolute; left:50%; width:2px; height:14px; margin-left:-1px; background:rgba(255,77,77,.7); }
   .orp .fc::before { top:-26px; } .orp .fc::after { bottom:-26px; }
   .orpe { display:flex; gap:.5em; justify-content:center; white-space:nowrap; font-size:clamp(22px,7vw,34px); font-weight:600; }
+  .orpl { display:flex; gap:.5em; justify-content:center; white-space:nowrap; font-size:clamp(22px,7vw,34px); font-weight:600; }
+  .orpl span { position:relative; }
+  .orpl span::before, .orpl span::after { content:''; position:absolute; left:50%; width:2px; height:14px; margin-left:-1px; background:rgba(255,77,77,.85); }
+  .orpl span::before { top:-26px; } .orpl span::after { bottom:-26px; }
   .orpe b { color:#ff4d4d; font-weight:800; }
   .desk { display:none; }
   @media (hover:hover) and (pointer:fine) { .desk { display:flex; justify-content:space-between; gap:10px; margin-top:8px; } .desk button { background:rgba(255,255,255,.12); color:var(--ink); border:0; border-radius:12px; padding:9px 16px; font-size:14px; font-weight:600; } }
@@ -55,7 +62,11 @@
   .rwrap { max-width:520px; margin:0 auto; height:100%; display:flex; flex-direction:column; }
   .rtop { display:flex; justify-content:space-between; gap:10px; }
   .rwrap .row { flex-wrap:wrap; justify-content:center; }
+  #bprompt { position:fixed; left:12px; right:12px; bottom:calc(env(safe-area-inset-bottom) + 12px); z-index:9; max-width:520px; margin:0 auto; background:#23213f; border:1px solid rgba(255,176,32,.5); border-radius:18px; padding:14px 16px; display:none; box-shadow:0 10px 40px rgba(0,0,0,.6); }
+  #bprompt b { display:block; font-size:17px; margin-bottom:4px; } #bprompt span { color:var(--dim); font-size:14px; }
+  #bprompt .acts { display:flex; gap:10px; margin-top:10px; }
   #toast { position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom) + 6px); transform:translateX(-50%); font-size:12px; color:var(--dim); z-index:6; }
+.orpe.tight{gap:.45em}.orpe.tight .tw0{color:#fff}.orpe.tight .tw1{color:#7fd4ff}.orpe.tight b{color:#ff4d4d}
 </style>
 </head>
 <body>
@@ -63,6 +74,7 @@
 <div id="stage"></div>
 <div id="saved"></div>
 <div id="reader"></div>
+<div id="bprompt"></div>
 <div id="toast"></div>
 
 <script type="module">
@@ -122,6 +134,8 @@ function flush() {
 // ---------- state ----------
 let items = [], wpm = store.get('wpm', DEFAULT_WPM);
 let seen = new Set(store.get('seen', []));
+let recent = store.get('recent', []), idlePasses = 0, phase = 'title', titleIdx = 0, fpaused = false;
+function markPass(item) { record('pass', item); idlePasses++; }
 let saved = store.get('saved', []);                 // array of items
 let topicScore = store.get('topicScore', {});        // topic -> number
 let copies = store.get('copies', []);              // articles copied with the bookmark, shown first
@@ -181,6 +195,8 @@ window.addEventListener('message', async e => {
     try {
       for (let i = 0; i < 40 && !(uid && fs); i++) await new Promise(r => setTimeout(r, 200));
       await fs.setDoc(fs.doc(db, 'fulltext', item.id), { text: text.slice(0, 600000), title: item.hook, url: d.u.slice(0, 2000), source: item.source, by: who, ts: fs.serverTimestamp() });
+      const wm = store.get('words', {}); wm[item.id] = text.split(/\s+/).length; store.set('words', wm);
+      const nt = store.get('noText', {}); delete nt[item.id]; store.set('noText', nt);
       msg('Full text saved. Read it under Saved > Read paced.');
     } catch (err) {
       if (err && err.code === 'permission-denied') { keepOpen = true; msg('Saved the link, but this device is not on the family list, or this article is already stored. Device ID: ' + uid); }
@@ -212,8 +228,10 @@ async function load() {
 }
 
 function pickNext() {
-  const c = copies.find(c => !seen.has(c.id)); if (c) return c;
-  const pool = items.filter(a => !seen.has(a.id));
+  const rc = new Set(recent), cid = current && current.id;
+  const c = copies.find(c => !seen.has(c.id) && !rc.has(c.id)); if (c) return c;
+  let pool = items.filter(a => !seen.has(a.id) && !rc.has(a.id));
+  if (!pool.length) pool = items.filter(a => !seen.has(a.id) && a.id !== cid);     // cards you passed on come back around
   if (!pool.length) return null;
   let best = null, bs = -1e9;
   for (const a of pool) {
@@ -231,14 +249,15 @@ function palette(item) { const n = parseInt(item.id, 16) % PALETTES.length; retu
 function clearTimers() { timers.forEach(clearTimeout); timers = []; }
 
 function next() {
-  clearTimers(); playing = false;
+  clearTimers(); playing = false; fpaused = false;
   const stage = $('#stage'); stage.innerHTML = '';
+  if (idlePasses >= 3) { stage.innerHTML = `<div class="empty"><h2>Are you still there?</h2><p>You have passed on a few cards without swiping. Paused until you say so.</p><button class="link" id="idleok" style="font-size:20px;padding:14px 26px;margin-top:8px">Keep going</button></div>`; $('#idleok').onclick = () => { idlePasses = 0; next(); }; return; }
   current = pickNext();
   if (!current) {
     stage.innerHTML = `<div class="empty"><h2>You're caught up</h2><p>Nothing new right now. Fresh articles arrive each day.</p></div>`;
     return;
   }
-  seen.add(current.id); store.set('seen', [...seen].slice(-3000));
+  recent.push(current.id); recent = recent.slice(-25); store.set('recent', recent);
   const [c1, c2] = palette(current);
   const card = document.createElement('div');
   card.className = 'card'; card.style.setProperty('--c1', c1); card.style.setProperty('--c2', c2);
@@ -246,10 +265,11 @@ function next() {
   card.innerHTML = `
     <div class="stamp r">SAVE</div><div class="stamp l">SKIP</div>
     <div class="meta"><span class="chip">${esc(current.source)}</span>${current.copied ? '<span class="chip" style="background:var(--accent);color:#000">Copied' + (current.by ? ' by ' + esc(current.by) : '') + '</span>' : ''}${topic ? `<span class="chip">${esc(topic)}</span>` : ''}${current.minutes ? `<span>${current.minutes} min read</span>` : ''}</div>
-    <div class="hook">${esc(current.hook)}</div>
+    <div class="hook">${current.hook.split(/\s+/).map(w => `<span class="tw">${esc(w)}</span>`).join(' ')}</div>
     <div class="flash" id="flash"></div>
     <div class="prog"><i id="prog"></i></div>
     <div class="row"><button id="slower">Slower</button><span id="wpmv">${Math.round(wpm)} wpm</span><button id="cw">${CHUNK_WORDS} word${CHUNK_WORDS > 1 ? 's' : ''}</button><button id="faster">Faster</button></div>
+    <button id="fpause">Pause</button>
     <div class="hint" id="hint">Tap to show it all</div>
     <div class="desk"><button id="dskip">&larr; Skip</button><button id="dsave">Save &rarr;</button></div>`;
   stage.appendChild(card);
@@ -258,7 +278,8 @@ function next() {
   $('#cw', card).addEventListener('pointerdown', e => { e.stopPropagation(); CHUNK_WORDS = CHUNK_WORDS % 3 + 1; try { localStorage.setItem('rr_cw', CHUNK_WORDS); } catch (x) {} const b = $('#cw'); b.textContent = CHUNK_WORDS + ' word' + (CHUNK_WORDS > 1 ? 's' : ''); if (playing) { clearTimers(); play(wordPos); } });
   $('#dskip', card).addEventListener('pointerdown', e => { e.stopPropagation(); leave(card, 'left'); });
   $('#dsave', card).addEventListener('pointerdown', e => { e.stopPropagation(); leave(card, 'right'); });
-  attachDrag(card); play();
+  $('#fpause', card).addEventListener('pointerdown', e => { e.stopPropagation(); toggleFeedPause(); });
+  attachDrag(card); playTitle(0);
 }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function setWpm(v) { wpm = Math.max(80, Math.min(600, v)); store.set('wpm', wpm); const e = $('#wpmv'); if (e) e.textContent = Math.round(wpm) + ' wpm'; }
@@ -270,7 +291,29 @@ function orp(c) {                       // the red focus letter, near the start 
   if (c[k] === ' ' && k + 1 < t) k++;
   return `<div class="orp${c.includes(' ') ? ' multi' : ''}"><span class="pre">${esc(c.slice(0, k))}</span><span class="fc">${esc(c[k] || '')}</span><span class="post">${esc(c.slice(k + 1))}</span></div>`;
 }
+function playTitle(from) {
+  phase = 'title'; playing = true; fpaused = false;
+  const spans = [...document.querySelectorAll('.hook .tw')], flash = $('#flash'); if (flash) flash.innerHTML = '';
+  (function step(i) {
+    if (!playing) return;
+    titleIdx = i;
+    spans.forEach((sp, j) => sp.className = 'tw' + (j < i ? ' done' : j === i ? ' cur' : ''));
+    if (i >= spans.length) { timers.push(setTimeout(() => { if (playing) play(); }, 500)); return; }
+    const w = spans[i].textContent; let ms = 60000 / (wpm * 0.8); if (w.length > 8) ms *= 1.2;
+    if (/[.!?:]$/.test(w)) ms += 280; else if (/[,;]$/.test(w)) ms += 120;
+    timers.push(setTimeout(() => step(i + 1), ms));
+  })(from || 0);
+}
+function titleDone() { document.querySelectorAll('.hook .tw').forEach(sp => sp.className = 'tw done'); }
+function toggleFeedPause() {
+  const card = $('.card'); if (!card || !current) return; const b = $('#fpause'), h = $('#hint');
+  if (!fpaused) { fpaused = true; playing = false; clearTimers(); b.textContent = 'Play'; h.textContent = 'Paused'; return; }
+  fpaused = false; b.textContent = 'Pause';
+  if (phase === 'title') playTitle(titleIdx); else if (phase === 'summary') { playing = true; play(wordPos); }
+  else { h.textContent = 'Swipe right to save, left to skip, up for next'; timers.push(setTimeout(() => { if (current) { markPass(current); next(); } }, AUTO_NEXT_MS)); }
+}
 function play(from) {
+  phase = 'summary'; titleDone();
   const words = current.summary.split(/\s+/).filter(Boolean);
   playing = true; let w = from || 0;
   const flash = $('#flash'), prog = $('#prog');
@@ -288,12 +331,12 @@ function play(from) {
 }
 function finish() {
   playing = false; clearTimers(); showFull();
-  timers.push(setTimeout(() => { if (current) { record('pass', current); next(); } }, AUTO_NEXT_MS));
+  timers.push(setTimeout(() => { if (current) { markPass(current); next(); } }, AUTO_NEXT_MS));
 }
 function showFull() {
-  const card = $('.card'); if (!card) return;
+  const card = $('.card'); if (!card) return; phase = 'full'; titleDone();
   const flash = $('#flash'); if (flash) { flash.className = 'full'; flash.style.textAlign = 'left'; flash.innerHTML = esc(current.summary) + `<div style="margin-top:14px"><a class="link" id="openArt" href="${esc(current.link)}" target="_blank" rel="noopener">Read the full article</a></div>`;
-    $('#openArt').addEventListener('click', () => { clearTimers(); record('open', current); });
+    $('#openArt').addEventListener('click', () => { clearTimers(); record('open', current); seen.add(current.id); store.set('seen', [...seen].slice(-3000)); idlePasses = 0; });
     $('#openArt').addEventListener('pointerdown', e => e.stopPropagation()); }
   $('#prog').style.width = '100%';
   $('#hint').textContent = 'Swipe right to save, left to skip, up for next';
@@ -321,7 +364,8 @@ function attachDrag(card) {
   card.addEventListener('pointerup', end); card.addEventListener('pointercancel', end);
 }
 function tap() {
-  if (playing) { playing = false; clearTimers(); showFull(); timers.push(setTimeout(() => { if (current) { record('pass', current); next(); } }, AUTO_NEXT_MS * 2)); }
+  if (fpaused) return;
+  if (playing) { playing = false; clearTimers(); showFull(); timers.push(setTimeout(() => { if (current) { markPass(current); next(); } }, AUTO_NEXT_MS * 2)); }
   else { clearTimers(); record('pass', current); next(); }
 }
 function leave(card, dir) {
@@ -329,13 +373,14 @@ function leave(card, dir) {
   const item = current; const x = dir === 'right' ? 900 : dir === 'left' ? -900 : 0, y = dir === 'up' ? -900 : 0;
   card.classList.add('fly'); card.style.transform = `translate(${x}px,${y}px) rotate(${x / 18}deg)`; card.style.opacity = 0;
   if (dir === 'right') {
-    record('like', item); (item.topics || []).forEach(t => topicScore[t] = (topicScore[t] || 0) + 1);
+    record('like', item); idlePasses = 0; seen.add(item.id); store.set('seen', [...seen].slice(-3000)); (item.topics || []).forEach(t => topicScore[t] = (topicScore[t] || 0) + 1);
     if (!saved.find(s => s.id === item.id)) saved.unshift(item); store.set('saved', saved);
   } else if (dir === 'left') {
-    record('skip', item); (item.topics || []).forEach(t => topicScore[t] = (topicScore[t] || 0) - 1);
-  } else { record('pass', item); }
+    record('skip', item); idlePasses = 0; seen.add(item.id); store.set('seen', [...seen].slice(-3000)); (item.topics || []).forEach(t => topicScore[t] = (topicScore[t] || 0) - 1);
+  } else { markPass(item); }
   store.set('topicScore', topicScore); updSavedBtn();
   setTimeout(next, 220);
+  if (dir === 'right') setTimeout(checkBlockReady, 1500);
 }
 
 // ---------- saved list ----------
@@ -344,11 +389,20 @@ function showSaved() {
   const el = $('#saved'); el.style.display = 'block';
   const rows = saved.map(s => `<div class="it"><b>${esc(s.hook)}</b><small>${esc(s.source)}${s.minutes ? ' · ' + s.minutes + ' min' : ''}${done.has(s.id) ? ' · read ✓' : ''}</small>
     <div class="acts"><button class="link" data-rd="${esc(s.id)}">Read paced</button><a class="link" href="${esc(s.link)}" target="_blank" rel="noopener">Original</a><button class="link" data-rm="${esc(s.id)}">Remove</button></div></div>`).join('');
-  el.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="link" id="back">Back to the feed</button><button class="link" id="blockBtn">Start reading block</button></div><h2>Saved</h2>${rows || '<p style="color:var(--dim)">Nothing saved yet. Swipe right on a card to save it here.</p>'}<p style="color:var(--dim);font-size:12px;margin-top:28px;word-break:break-all">Device ID: ${esc(uid || 'not signed in yet')}</p>`;
-  $('#blockBtn', el).onclick = () => blockIntro();
+  el.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="link" id="back">Back to the feed</button><button class="link" id="blockBtn">Start reading block</button><button class="link" id="archBtn">Archive (${archive.length})</button></div><h2>Saved</h2>${rows || '<p style="color:var(--dim)">Nothing saved yet. Swipe right on a card to save it here.</p>'}<p style="color:var(--dim);font-size:12px;margin-top:28px;word-break:break-all">Device ID: ${esc(uid || 'not signed in yet')}</p>`;
+  $('#blockBtn', el).onclick = () => blockIntro(); $('#archBtn', el).onclick = () => showArchive();
   el.querySelectorAll('[data-rd]').forEach(b => b.onclick = () => { const s = saved.find(x => x.id === b.dataset.rd); if (s) openReader(s); });
-  $('#back', el).onclick = () => { el.style.display = 'none'; if (current && !playing) { timers.push(setTimeout(() => { record('pass', current); next(); }, AUTO_NEXT_MS)); } };
+  $('#back', el).onclick = () => { el.style.display = 'none'; if (current && !playing) { timers.push(setTimeout(() => { markPass(current); next(); }, AUTO_NEXT_MS)); } };
   el.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { saved = saved.filter(s => s.id !== b.dataset.rm); store.set('saved', saved); updSavedBtn(); showSaved(); });
+}
+function showArchive() {
+  const el = $('#saved'); el.style.display = 'block';
+  const rows = archive.map(s => `<div class="it"><b>${esc(s.hook)}</b><small>${esc(s.source)}${s.archivedAt ? ' · read ' + new Date(s.archivedAt).toLocaleDateString() : ''}</small>
+    <div class="acts"><button class="link" data-ar="${esc(s.id)}">Read again</button><a class="link" href="${esc(s.link)}" target="_blank" rel="noopener">Original</a><button class="link" data-ab="${esc(s.id)}">Move to Saved</button></div></div>`).join('');
+  el.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="link" id="aback">Back to Saved</button></div><h2>Archive</h2><p style="color:var(--dim);font-size:14px;margin-top:-6px">Articles you read through or bailed out of in the reader.</p>${rows || '<p style="color:var(--dim)">Nothing here yet.</p>'}`;
+  $('#aback', el).onclick = showSaved;
+  el.querySelectorAll('[data-ar]').forEach(b => b.onclick = () => { const s = archive.find(x => x.id === b.dataset.ar); if (s) openReader(s); });
+  el.querySelectorAll('[data-ab]').forEach(b => b.onclick = () => { const s = archive.find(x => x.id === b.dataset.ab); if (!s) return; archive = archive.filter(x => x.id !== s.id); store.set('archive', archive); done.delete(s.id); store.set('done', [...done]); const { archivedAt, ...it } = s; if (!saved.find(x => x.id === it.id)) saved.unshift(it); store.set('saved', saved); updSavedBtn(); showArchive(); });
 }
 $('#savedBtn').addEventListener('click', showSaved);
 
@@ -364,6 +418,19 @@ function orpEach(c) {                       // a focus letter in every word
   return `<div class="orpe">${c.split(' ').map(w => { const t = w.length; let k = t <= 1 ? 0 : t <= 5 ? 1 : t <= 9 ? 2 : t <= 13 ? 3 : 4;
     return `<span>${esc(w.slice(0, k))}<b>${esc(w[k] || '')}</b>${esc(w.slice(k + 1))}</span>`; }).join('')}</div>`;
 }
+function orpTight(c) {                      // normal spacing, alternating word colors, one red focus letter
+  const ws = c.split(' '), j = ws.join(''), t = j.length; let k = t <= 1 ? 0 : t <= 5 ? 1 : t <= 9 ? 2 : t <= 13 ? 3 : 4, pos = 0;
+  return `<div class="orpe tight">${ws.map((w, i) => { const h = [...w].map((ch, n) => (pos + n === k) ? `<b>${esc(ch)}</b>` : esc(ch)).join(''); pos += w.length; return `<span class="tw${i % 2}">${h}</span>`; }).join('')}</div>`;
+}
+const FUNC = new Set('a an the of to in on at by for from with and or but nor so as if than that this these those is are was were be been am it its his her their our your my he she they we you i not no into onto over under about after before'.split(' '));
+function phraseSize(pos, w) {              // chunk ends at a comma or sentence end, and never leaves a small function word dangling at the end
+  const ws = rd.words; let n = 0;
+  while (n < w && pos + n < ws.length) { n++; if (/[.!?,;:]["”’)]?$/.test(ws[pos + n - 1])) break; }
+  while (n > 1 && pos + n < ws.length && FUNC.has(ws[pos + n - 1].toLowerCase().replace(/[^a-z']/g, '')) && !/[.!?,;:]$/.test(ws[pos + n - 1])) n--;
+  return n;
+}
+const STYLES = [['single', 'Single word'], ['mid', 'Group with one mark'], ['each', 'A red letter in each word'], ['tight', 'Alternating colors'], ['phrase', 'Phrase-aware groups'], ['phrasec', 'Phrase-aware with colors']];
+const rotation = () => { const r = (store.get('styles', null) || []).filter(k => STYLES.some(x => x[0] === k)); return r.length ? r : STYLES.map(x => x[0]); };
 function params() {                          // workout: 2-minute cycles; pace climbs 20%, eases back, then one more word at a time
   const t = rd.t, cyc = Math.floor(t / 120000), sec = (t % 120000) / 1000, W0 = wlevel(rd.base);
   let f, w = W0;
@@ -371,7 +438,7 @@ function params() {                          // workout: 2-minute cycles; pace c
   else if (sec < 60) f = 1.2 - 0.2 * (sec - 40) / 20;
   else if (sec < 100) { f = 1 + 0.2 * (sec - 60) / 40; w = W0 < 3 ? W0 + 1 : 2; }
   else f = 1.2 - 0.2 * (sec - 100) / 20;
-  const style = store.get('mark', '') || (cyc % 2 ? 'each' : 'mid');
+  const rot = rotation(), style = rot[cyc % rot.length]; if (style === 'single') w = 1;
   return { cyc, w, style, wpmNow: rd.base * f };
 }
 async function getText(id) {
@@ -382,8 +449,39 @@ async function getText(id) {
   try {
     const snap = await fs.getDoc(fs.doc(db, 'fulltext', id));
     if (!snap.exists()) return { err: 'missing' };
-    const t = snap.data().text || ''; textCache.set(id, t); return { text: t };
+    const t = snap.data().text || ''; textCache.set(id, t); noteWords(id, t.split(/\s+/).filter(Boolean).length); return { text: t };
   } catch (e) { return { err: e && e.code === 'permission-denied' ? 'denied' : 'fail' }; }
+}
+function noteWords(id, n) { const m = store.get('words', {}); m[id] = n; store.set('words', m); }
+// Offer a reading block automatically once the queue holds enough readable text (target + 80% so bail-outs still leave a full block)
+let checking = false;
+async function checkBlockReady() {
+  if (checking || ($('#reader').style.display === 'block')) return;
+  checking = true;
+  try {
+    const queue = saved.filter(s => !done.has(s.id));
+    if (queue.length < 2) return;
+    const now = Date.now();
+    let words = store.get('words', {}), no = store.get('noText', {});
+    const unknown = queue.filter(q => words[q.id] == null && !(no[q.id] && now - no[q.id] < 6 * 3600e3)).slice(0, 18);
+    for (let i = 0; i < unknown.length; i += 6) {
+      const batch = unknown.slice(i, i + 6), res = await Promise.all(batch.map(q => getText(q.id)));
+      if (res.some(r => r.err === 'denied' || r.err === 'offline' || r.err === 'signin')) return;
+      no = store.get('noText', {}); res.forEach((r, j) => { if (r.err === 'missing') no[batch[j].id] = now; }); store.set('noText', no);
+    }
+    words = store.get('words', {});
+    const ready = queue.filter(q => words[q.id]), base = store.get(baseKey(), wpm);
+    const mins = ready.reduce((a, q) => a + words[q.id], 0) / base, target = store.get('target', 15);
+    if (ready.length < 2 || mins < target * 1.8) return;
+    const sn = store.get('snooze', null);
+    if (sn && now < sn.until && ready.length < sn.n + 3) return;
+    const bp = $('#bprompt');
+    bp.innerHTML = `<b>Ready for a reading block?</b><span>${ready.length} articles with full text, about ${Math.round(mins)} minutes at ${Math.round(base)} wpm.</span>
+      <div class="acts"><button class="link" id="bpgo">Start a block</button><button class="link" id="bplater">Later</button></div>`;
+    bp.style.display = 'block';
+    $('#bpgo').onclick = () => { bp.style.display = 'none'; blockIntro(); };
+    $('#bplater').onclick = () => { bp.style.display = 'none'; store.set('snooze', { n: ready.length, until: Date.now() + 12 * 3600e3 }); };
+  } finally { checking = false; }
 }
 function errMsg(err) {
   if (err === 'offline') return 'Not connected right now. Open this again when you are online.';
@@ -400,26 +498,63 @@ function readerShell(title, link) {
     <div class="hook" id="rtitle" style="font-size:22px">${esc(title)}</div>
     <div class="flash" id="rflash" style="font-size:18px;font-weight:500;color:var(--dim)">Loading...</div>
     <div class="prog"><i id="rprog"></i></div>
-    <div class="row"><button id="rback">Back 30</button><button id="rslower">Slower</button><button id="rplay">Pause</button><button id="rfaster">Faster</button></div>
-    <div class="row" style="margin-top:8px"><button id="rwk"></button><button id="rcw" style="display:none"></button><button id="rbail" style="display:none"></button><button id="rend">End block</button></div>
+    <div id="rctl"><div class="row"><button id="rplay" style="flex:1;padding:16px;font-size:19px;border-radius:16px">Pause</button></div>
+    <div class="row" style="margin-top:8px"><button id="rback">Back 30</button><button id="rslower">Slower</button><button id="rfaster">Faster</button></div>
+    <div class="row" style="margin-top:8px"><button id="rwk"></button><button id="rcw" style="display:none"></button><button id="rbail" style="display:none"></button><button id="rend">End block</button><button id="rsty">Styles</button></div></div>
     <div class="hint" id="rhint"></div></div>`;
   const setWk = () => { if (!rd) return; $('#rwk').textContent = 'Workout: ' + (rd.workout ? 'On' : 'Off'); $('#rcw').style.display = rd.workout ? 'none' : ''; $('#rcw').textContent = CHUNK_WORDS + ' word' + (CHUNK_WORDS > 1 ? 's' : ''); };
   const setPlay = on => { if (!rd) return; rd.playing = on; $('#rplay').textContent = on ? 'Pause' : 'Play'; clearTimeout(rd.timer); if (on) rstep(); };
   rd = null; window.__setPlay = setPlay; window.__setWk = setWk;
-  $('#rclose').onclick = () => { if (rd && !rd.shown && (blk || (rd.workout && rd.t > 20000))) endBlock(false); else { stopReader(); blk = null; rd = null; el.style.display = 'none'; } };
+  $('#rclose').onclick = () => { if (rd && !rd.shown && (blk || (rd.workout && rd.t > 20000))) endBlock(false); else { stopReader(); blk = null; rd = null; el.style.display = 'none'; refreshSaved(); } };
   $('#rplay').onclick = () => { if (rd && !rd.shown && !rd.prompt) setPlay(!rd.playing); };
-  $('#rflash').onclick = () => { if (rd && !rd.shown && !rd.prompt) setPlay(!rd.playing); };
+  $('#rflash').onclick = e => { if (e.target.closest('button,input,a')) return; if (rd && !rd.shown && !rd.prompt) setPlay(!rd.playing); };
   $('#rback').onclick = () => { if (!rd) return; rd.pos = Math.max(0, rd.pos - 30); if (rd.playing) { clearTimeout(rd.timer); rstep(); } else rshow(); };
   $('#rslower').onclick = () => { if (!rd) return; if (rd.workout) { rd.base = Math.max(80, rd.base * 0.9); rd.slowed = true; store.set(baseKey(), Math.round(rd.base)); } else setWpm(wpm * 0.9); rhint(); };
   $('#rfaster').onclick = () => { if (!rd) return; if (rd.workout) { rd.base = Math.min(700, rd.base * 1.1); store.set(baseKey(), Math.round(rd.base)); } else setWpm(wpm * 1.1); rhint(); };
   $('#rcw').onclick = () => { CHUNK_WORDS = CHUNK_WORDS % 3 + 1; try { localStorage.setItem('rr_cw', CHUNK_WORDS); } catch (x) {} setWk(); };
   $('#rwk').onclick = () => { if (!rd) return; rd.workout = !rd.workout; store.set('workout', rd.workout); setWk(); rhint(); };
   $('#rend').onclick = () => { if (rd && !rd.shown) endBlock(false); };
-  $('#rbail').onclick = () => {
-    if (!blk || !rd || rd.shown || rd.prompt || blk.bailsUsed >= blk.bails) return;
-    blk.bailsUsed++; blk.idx++; clearTimeout(rd.timer); rd.playing = false;
-    if (blk.idx >= blk.queue.length || (blk.stopAt != null && blk.idx >= blk.stopAt)) endBlock(true); else loadBlockArticle();
-  };
+  $('#rbail').onclick = () => bail();
+  $('#rsty').onclick = () => stylePanel();
+  // swipe left anywhere on the reading screen leaves the article (counts as a bail-out)
+  let sx = 0, sy = 0, down = false;
+  el.onpointerdown = e => { if (e.target.closest('button,a,input')) return; down = true; sx = e.clientX; sy = e.clientY; };
+  el.onpointerup = e => { if (!down) return; down = false; const dx = e.clientX - sx, dy = e.clientY - sy; if (dx < -80 && Math.abs(dy) < 70) bail(); };
+  el.onpointercancel = () => { down = false; };
+}
+function stylePanel(first) {
+  const was = rd && rd.playing; if (rd && was) { rd.playing = false; clearTimeout(rd.timer); $('#rplay').textContent = 'Play'; }
+  const cur = new Set(rotation()), el = document.createElement('div'); el.id = 'rstyles';
+  el.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px';
+  el.innerHTML = `<div style="background:var(--card,#1c1c20);border-radius:18px;padding:18px;max-width:420px;width:100%"><div style="font-size:20px;font-weight:800;margin-bottom:4px">Reading styles</div>
+    <div style="color:var(--dim);font-size:14px;margin-bottom:10px;line-height:1.4">Tick the styles to rotate through (one per 2-minute cycle). Tick just one to always use it. Multi-word styles need two words per flash, which turns on once your pace passes 500 wpm and you say yes. You can change this any time with the Styles button.</div>
+    ${STYLES.map(x => `<label style="display:flex;gap:12px;align-items:center;padding:9px 0;font-size:17px"><input type="checkbox" data-k="${x[0]}" ${cur.has(x[0]) ? 'checked' : ''} style="width:22px;height:22px"> ${x[1]}</label>`).join('')}
+    <div style="display:flex;gap:10px;margin-top:12px"><button class="link" id="sty-done" style="flex:1;padding:12px;font-size:17px">Done</button><button class="link" id="sty-all" style="padding:12px">Tick all</button></div></div>`;
+  $('#reader').appendChild(el);
+  $('#sty-all').onclick = () => el.querySelectorAll('input').forEach(i => i.checked = true);
+  $('#sty-done').onclick = () => { const r = [...el.querySelectorAll('input:checked')].map(i => i.dataset.k); store.set('styles', r.length ? r : STYLES.map(x => x[0])); store.set('styleAsked', true); el.remove(); const mc = $('#mk-choose'); if (mc) { mc.textContent = 'Saved'; mc.disabled = true; const mk = $('#mk-keep'); if (mk) mk.style.display = 'none'; } if (rd && was && !rd.shown && !rd.prompt) { rd.playing = true; $('#rplay').textContent = 'Pause'; rstep(); } };
+}
+function bail(force) {
+  if (!blk || !rd || rd.shown || rd.prompt) return;
+  const late = rd.words.length > 0 && rd.pos / rd.words.length >= 0.8;      // 80% through: counts as read, no questions
+  if (!late && !force && !blk.over && !blk.finishOnly) {
+    let avail = 0; for (let i = blk.idx + 1; i < blk.queue.length; i++) avail += blk.queue[i].words / rd.base;   // minutes of text left after skipping
+    const need = blk.target - rd.t / 60000;
+    if (avail < need) return confirmSkip(avail, need);
+  }
+  clearTimeout(rd.timer); rd.playing = false;
+  archiveItem(rd.id); if (late) blk.finished++; else blk.skipped++;
+  blk.idx++;
+  if (blk.idx >= blk.queue.length || (blk.stopAt != null && blk.idx >= blk.stopAt)) endBlock(true); else loadBlockArticle();
+}
+function confirmSkip(avail, need) {
+  rd.playing = false; rd.prompt = true; clearTimeout(rd.timer);
+  const f = $('#rflash'); f.className = 'flash'; f.style = 'flex-direction:column;align-items:center;font-size:18px;font-weight:500;text-align:center;justify-content:center';
+  f.innerHTML = `<div style="font-size:22px;font-weight:800;margin-bottom:10px">Skip this article?</div>
+    <div style="color:var(--dim);margin-bottom:14px;line-height:1.45">Stopping now leaves about ${Math.max(0, avail).toFixed(1)} minutes of text in your queue, short of the ${Math.max(0, need).toFixed(1)} minutes you still need to reach your ${blk.target}-minute target.</div>
+    <div style="display:flex;gap:10px"><button class="link" id="sk-yes" style="font-size:17px;padding:12px">Skip anyway</button><button class="link" id="sk-no" style="font-size:17px;padding:12px">Keep reading</button></div>`;
+  $('#sk-no').onclick = () => { rd.prompt = false; rd.playing = true; $('#rflash').style = ''; $('#rflash').className = 'flash'; $('#rplay').textContent = 'Pause'; rstep(); };
+  $('#sk-yes').onclick = () => { rd.prompt = false; bail(true); };
 }
 function newSession(words, item) {
   return { id: item.id, item, words, pos: 0, playing: false, timer: null, workout: store.get('workout', true), base: store.get(baseKey(), wpm), t: 0, cyc: 0,
@@ -439,9 +574,9 @@ async function openReader(item) {
 
 // a reading block from the queue
 async function blockIntro() {
-  stopReader(); blk = null;
+  stopReader(); blk = null; clearTimers(); playing = false; $('#bprompt').style.display = 'none';
   const queue = saved.filter(s => !done.has(s.id));
-  readerShell('Reading block', ''); $('#rlink').style.display = 'none'; $('#rplay').parentNode.style.display = 'none'; $('#rwk').parentNode.style.display = 'none';
+  readerShell('Reading block', ''); $('#rlink').style.display = 'none'; $('#rctl').style.display = 'none';
   rmsg('Checking your queue...');
   const ready = []; let missing = 0, denied = false;
   for (let i = 0; i < queue.length; i += 6) {
@@ -450,22 +585,33 @@ async function blockIntro() {
     res.forEach((r, j) => { if (r.text) ready.push({ ...batch[j], words: r.text.split(/\s+/).filter(Boolean).length }); else { missing++; if (r.err === 'denied') denied = true; } });
   }
   if (!ready.length) return rmsg(denied ? errMsg('denied') : 'No saved articles have their full text stored yet. Capture articles with the bookmark, then try again.');
-  const base = store.get(baseKey(), wpm), mins = ready.reduce((a, r) => a + r.words, 0) / base, target = store.get('target', 15);
+  const base = store.get(baseKey(), wpm), target = store.get('target', 15);
   const f = $('#rflash'); f.className = 'flash'; f.style = 'flex-direction:column;align-items:stretch;font-size:17px;font-weight:500;text-align:left;overflow:auto;justify-content:flex-start;padding-top:8px';
+  const inp = 'style="margin-top:6px;width:84px;font-size:20px;padding:8px;border-radius:10px;border:0"';
   f.innerHTML = `<div style="font-size:22px;font-weight:800;margin-bottom:8px">You're about to start reading</div>
-    <div style="line-height:1.5">${ready.length} full article${ready.length > 1 ? 's' : ''} in your queue, about ${Math.round(mins)} minutes of text at ${Math.round(base)} wpm.${missing ? ` ${missing} saved item${missing > 1 ? 's have' : ' has'} no stored text yet and will be skipped.` : ''}</div>
-    <div style="margin:10px 0;color:var(--dim);font-size:15px;line-height:1.4">${ready.slice(0, 6).map(r => esc(r.hook)).join('<br>')}${ready.length > 6 ? '<br>and more' : ''}</div>
-    <label style="margin-top:6px">Target reading time (minutes)<br><input id="btarget" type="number" min="1" max="120" value="${target}" style="margin-top:6px;width:90px;font-size:20px;padding:8px;border-radius:10px;border:0"></label>
-    <div id="bnote" style="margin:8px 0;color:var(--dim);font-size:14px"></div>
-    <button class="link" id="bgo" style="margin-top:6px;font-size:18px;padding:12px">Start</button>`;
-  const note = () => { const t = Math.max(1, +$('#btarget').value || 15), need = t * 1.8;
-    $('#bnote').textContent = mins >= need ? 'Plenty queued, so you can bail out of a few.' : `A little short for bail-outs. About ${Math.round(need)} minutes of text would be comfortable.`; };
-  note(); $('#btarget').oninput = note;
+    <div style="line-height:1.5">${ready.length} full article${ready.length > 1 ? 's' : ''} available, at ${Math.round(base)} wpm.${missing ? ` ${missing} saved item${missing > 1 ? 's have' : ' has'} no stored text yet and will be skipped.` : ''}</div>
+    <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:10px">
+      <label>Target (minutes)<br><input id="btarget" type="number" min="1" max="120" value="${target}" ${inp}></label>
+      <label>Extra for skipping (%)<br><input id="bbuf" type="number" min="0" max="300" value="${store.get('buffer', 80)}" ${inp}></label></div>
+    <div style="display:flex;align-items:center;gap:12px;margin:14px 0 6px"><button class="link" id="bminus" style="font-size:22px;padding:6px 16px">-</button><div id="bcount" style="font-size:17px;line-height:1.35;flex:1"></div><button class="link" id="bplus" style="font-size:22px;padding:6px 16px">+</button></div>
+    <div id="blist" style="margin:6px 0;color:var(--dim);font-size:14px;line-height:1.4"></div>
+    <div style="color:var(--dim);font-size:13px;margin-bottom:6px">Swipe left, or tap Next article, to skip one. If that would leave you short of your target, you will be asked to confirm. Skipping when you are 80% through counts as read.</div>
+    <div style="display:flex;gap:10px;margin-top:6px"><button class="link" id="bgo" style="font-size:18px;padding:12px;flex:1">Start</button><button class="link" id="bsty" style="padding:12px">Reading styles</button></div>`;
+  const minsOf = n => ready.slice(0, n).reduce((a, r) => a + r.words, 0) / base;
+  let n = 1;
+  const auto = () => { const t = Math.max(1, +$('#btarget').value || 15), need = t * (1 + Math.max(0, +$('#bbuf').value || 0) / 100);
+    n = 1; while (n < ready.length && minsOf(n) < need) n++; };
+  const draw = () => { const t = Math.max(1, +$('#btarget').value || 15), m = minsOf(n);
+    $('#bcount').innerHTML = `<b>${n} article${n > 1 ? 's' : ''}</b>, about ${Math.round(m)} minutes of text` + (m < t ? `<br><span style="color:var(--dim);font-size:14px">Short of your ${t}-minute target. Add more.</span>` : '');
+    $('#blist').innerHTML = ready.slice(0, n).map(r => esc(r.hook)).join('<br>'); $('#bminus').disabled = n <= 1; $('#bplus').disabled = n >= ready.length; };
+  $('#btarget').oninput = $('#bbuf').oninput = () => { auto(); draw(); };
+  $('#bminus').onclick = () => { if (n > 1) n--; draw(); }; $('#bplus').onclick = () => { if (n < ready.length) n++; draw(); };
+  auto(); draw(); $('#bsty').onclick = () => stylePanel();
   $('#bgo').onclick = async () => {
-    const t = Math.max(1, +$('#btarget').value || 15); store.set('target', t);
-    blk = { queue: ready, idx: 0, targetMs: t * 60000, bails: 3, bailsUsed: 0, finished: 0, over: false, finishOnly: false, stopAt: null, target: t };
-    const first = ready[0], r = await getText(first.id);
-    $('#rplay').parentNode.style.display = ''; $('#rwk').parentNode.style.display = '';
+    const t = Math.max(1, +$('#btarget').value || 15); store.set('target', t); store.set('buffer', Math.max(0, +$('#bbuf').value || 0));
+    blk = { queue: ready.slice(0, n), idx: 0, targetMs: t * 60000, skipped: 0, finished: 0, over: false, finishOnly: false, stopAt: null, target: t };
+    $('#rctl').style.display = '';
+    const first = blk.queue[0], r = await getText(first.id);
     rd = newSession(r.text.split(/\s+/).filter(Boolean), first); window.__setWk();
     $('#rflash').style = ''; $('#rflash').className = 'flash'; loadBlockArticle();
   };
@@ -474,13 +620,23 @@ function loadBlockArticle() {
   const it = blk.queue[blk.idx], text = textCache.get(it.id) || '';
   rd.words = text.split(/\s+/).filter(Boolean); rd.pos = 0; rd.id = it.id; rd.item = it; rd.shown = false;
   $('#rtitle').textContent = it.hook; $('#rlink').href = it.link; $('#rlink').style.display = '';
-  const left = blk.bails - blk.bailsUsed; const bb = $('#rbail'); bb.style.display = ''; bb.textContent = `Bail out (${left} left)`; bb.disabled = left <= 0;
+  const bb = $('#rbail'); bb.style.display = ''; bb.textContent = 'Next article'; bb.disabled = false;
   $('#rflash').innerHTML = `<div style="text-align:center;font-size:20px;line-height:1.4;color:var(--dim)">Article ${blk.idx + 1} of ${blk.queue.length}<br><span style="color:var(--ink);font-weight:700">${esc(it.hook)}</span></div>`;
   $('#rprog').style.width = '0%'; $('#rplay').textContent = 'Pause'; rd.playing = true; clearTimeout(rd.timer);
-  rd.timer = setTimeout(() => { if (rd && rd.playing && !rd.shown) rstep(); }, 1800);
+  rd.timer = setTimeout(() => { if (rd && rd.playing && !rd.shown) rstep(); }, 1200);
+  const mine = rd.id;      // safety net: if the first words have not started, start them
+  setTimeout(() => { if (rd && rd.id === mine && !rd.shown && !rd.prompt && rd.pos === 0 && rd.t === 0) { rd.playing = true; $('#rplay').textContent = 'Pause'; rstep(); } }, 2600);
+}
+let archive = store.get('archive', []);
+function refreshSaved() { if ($('#saved').style.display === 'block') { if ($('#aback')) showArchive(); else showSaved(); } }
+function archiveItem(id) {            // read through, or bailed out: leaves Saved and goes to the Archive
+  const it = saved.find(x => x.id === id) || (rd && rd.item && rd.item.id === id ? rd.item : null);
+  done.add(id); store.set('done', [...done]);
+  saved = saved.filter(x => x.id !== id); store.set('saved', saved); updSavedBtn();
+  if (it && !archive.find(x => x.id === id)) { archive.unshift({ ...it, archivedAt: Date.now() }); archive = archive.slice(0, 500); store.set('archive', archive); }
 }
 function articleDone() {
-  done.add(rd.id); store.set('done', [...done]); store.set('pos_' + rd.id, 0);
+  archiveItem(rd.id); store.set('done', [...done]); store.set('pos_' + rd.id, 0);
   if (!blk) return endBlock(true);
   blk.finished++; blk.idx++;
   if (blk.finishOnly || blk.idx >= blk.queue.length || (blk.stopAt != null && blk.idx >= blk.stopAt)) return endBlock(true);
@@ -503,23 +659,27 @@ function targetPrompt() {
 function rhint() {
   if (!rd) return; const p = rd.workout ? (rd.last || params()) : { wpmNow: wpm, w: CHUNK_WORDS };
   const m = Math.floor(rd.t / 60000), sc = String(Math.floor(rd.t / 1000) % 60).padStart(2, '0');
-  const tgt = blk ? '/' + blk.target + ':00' : '';
-  $('#rhint').textContent = `${Math.round(rd.workout ? (rd.last ? rd.last.wpmNow : rd.base) : wpm)} wpm - ${p.w} word${p.w > 1 ? 's' : ''} - ${m}:${sc}${tgt} - word ${Math.min(rd.pos + 1, rd.words.length)} of ${rd.words.length}`;
+  const tgt = blk ? '/' + blk.target + ':00' : ''; const sw = blk ? ' - swipe left for next article' : '';
+  $('#rhint').textContent = `${Math.round(rd.workout ? (rd.last ? rd.last.wpmNow : rd.base) : wpm)} wpm - ${p.w} word${p.w > 1 ? 's' : ''} - ${m}:${sc}${tgt} - word ${Math.min(rd.pos + 1, rd.words.length)} of ${rd.words.length}${sw}`;
 }
 function rshow(p) {
   const w = p ? p.w : CHUNK_WORDS; const c = rd.words.slice(rd.pos, rd.pos + w).join(' ');
-  $('#rflash').innerHTML = (p && p.w > 1 && p.style === 'each') ? orpEach(c) : orp(c);
+  $('#rflash').innerHTML = (p && p.w > 1 && p.style === 'each') ? orpEach(c) : (p && p.w > 1 && (p.style === 'tight' || p.style === 'phrasec')) ? orpTight(c) : orp(c);
   $('#rprog').style.width = (rd.pos / rd.words.length * 100) + '%'; rhint();
 }
 function rstep() {
+  try { rstep2(); } catch (e) { if (rd) { rd.playing = false; $('#rplay').textContent = 'Play'; } rmsg('Something went wrong: ' + esc(String(e && e.message || e)) + '<br>Tap Play to retry.'); }
+}
+function rstep2() {
   if (!rd || !rd.playing) return;
   if (blk && !blk.over && rd.t >= blk.targetMs) { blk.over = true; return targetPrompt(); }
   if (rd.pos >= rd.words.length) return articleDone();
   const p = rd.workout ? params() : { cyc: rd.cyc, w: CHUNK_WORDS, style: 'mid', wpmNow: wpm };
   if (rd.workout && p.cyc > rd.cyc) { if (!rd.slowed) rd.base *= 1.02; rd.slowed = false; rd.cyc = p.cyc; store.set(baseKey(), Math.round(rd.base)); }
-  rd.last = p; rd.top = Math.max(rd.top, p.wpmNow); if (p.w > 1) rd.styleSeen.add(p.style);
+  rd.last = p; rd.top = Math.max(rd.top, p.wpmNow); rd.styleSeen.add(p.style);
   rshow(p); if (!blk) store.set('pos_' + rd.id, rd.pos);
-  const c = rd.words.slice(rd.pos, rd.pos + p.w).join(' '); const n = Math.min(p.w, rd.words.length - rd.pos);
+  const take = (p.w > 1 && (p.style === 'phrase' || p.style === 'phrasec')) ? phraseSize(rd.pos, p.w) : p.w;
+  const c = rd.words.slice(rd.pos, rd.pos + take).join(' '); const n = Math.min(take, rd.words.length - rd.pos);
   let ms = n / p.wpmNow * 60000; const longest = Math.max(...c.split(' ').map(x => x.length)); if (longest > 8) ms *= 1.2;
   if (/[.!?]["”’)]?$/.test(c)) ms += 280; else if (/[,;:]$/.test(c)) ms += 120;
   rd.t += ms; rd.wordsRead += n; rd.pos += n; rd.timer = setTimeout(rstep, ms);
@@ -528,41 +688,41 @@ function endBlock(finished) {
   if (!rd) return; stopReader(); rd.shown = true; rd.prompt = false;
   if (rd.workout) store.set(baseKey(), Math.round(rd.base));
   const mins = rd.t / 60000, avg = mins > 0 ? Math.round(rd.wordsRead / mins) : 0;
-  const askMark = rd.workout && rd.styleSeen.has('mid') && rd.styleSeen.has('each') && !store.get('mark', '');
+  const askMark = rd.workout && rd.styleSeen.size >= 2 && !store.get('styleAsked', false);
   const askTwo = rd.workout && store.get('two', '') !== 'yes' && rd.base >= store.get('twoAskAt', 500);
   const f = $('#rflash'); f.style = ''; f.className = 'flash'; $('#rprog').style.width = '100%';
-  const bl = blk ? `<br>Articles finished: ${blk.finished}, bail-outs used: ${blk.bailsUsed} of ${blk.bails}` : '';
+  const bl = blk ? `<br>Articles finished: ${blk.finished}, skipped: ${blk.skipped}` : '';
   f.innerHTML = `<div style="text-align:center;font-size:18px;line-height:1.5;font-weight:500">
     <div style="font-size:26px;font-weight:800;margin-bottom:8px">${finished ? 'Finished' : 'Block ended'}</div>
     ${rd.wordsRead} words in ${mins.toFixed(1)} min${bl}<br>Average ${avg} wpm${rd.workout ? `, top ${Math.round(rd.top)} wpm<br>Next time starts at ${Math.round(rd.base)} wpm` : ''}
     ${askTwo ? `<div style="margin-top:16px;color:var(--dim)">Your base pace is ${Math.round(rd.base)} wpm. Make two words per flash your default?</div>
     <div style="display:flex;gap:10px;justify-content:center;margin-top:8px"><button class="link" id="two-y">Yes, two words</button><button class="link" id="two-n">Not yet</button></div>` : ''}
-    ${askMark ? `<div style="margin-top:16px;color:var(--dim)">Which focus-mark style did you prefer for multiple words?</div>
-    <div style="display:flex;gap:10px;justify-content:center;margin-top:8px"><button class="link" id="mk-each">A mark in each word</button><button class="link" id="mk-mid">One mark in the middle</button></div>` : ''}</div>`;
+    ${askMark ? `<div style="margin-top:16px;color:var(--dim);line-height:1.4">You have now seen the reading styles. Choose which ones to keep in your rotation: all of them, a few, or just one.</div>
+    <div style="display:flex;gap:10px;justify-content:center;margin-top:8px"><button class="link" id="mk-choose">Choose styles</button><button class="link" id="mk-keep">Keep all rotating</button></div>` : ''}</div>`;
   if (askTwo) {
     $('#two-y').onclick = () => { store.set('two', 'yes'); $('#two-y').textContent = 'Saved'; };
     $('#two-n').onclick = () => { store.set('twoAskAt', Math.floor(rd.base / 100) * 100 + 100); $('#two-n').textContent = 'OK, I will ask again later'; };
   }
   if (askMark) {
-    $('#mk-each').onclick = () => { store.set('mark', 'each'); $('#mk-each').textContent = 'Saved'; };
-    $('#mk-mid').onclick = () => { store.set('mark', 'mid'); $('#mk-mid').textContent = 'Saved'; };
+    $('#mk-choose').onclick = () => stylePanel(true);
+    $('#mk-keep').onclick = () => { store.set('styleAsked', true); $('#mk-keep').textContent = 'OK. Change this any time with Styles.'; $('#mk-choose').style.display = 'none'; };
   }
-  $('#rhint').textContent = ''; $('#rbail').style.display = 'none';
+  $('#rhint').textContent = ''; $('#rbail').style.display = 'none'; $('#rctl').style.display = '';
 }
 
 // ---------- computer controls: arrow keys and buttons ----------
 document.addEventListener('keydown', e => {
   if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
-  if ($('#reader').style.display === 'block') { if (e.code === 'Space' && rd && !rd.shown && !rd.prompt) { e.preventDefault(); $('#rplay').click(); } return; }
+  if ($('#reader').style.display === 'block') { if (e.key === 'ArrowLeft' && blk) { e.preventDefault(); bail(); return; } if (e.code === 'Space' && rd && !rd.shown && !rd.prompt) { e.preventDefault(); $('#rplay').click(); } return; }
   if ($('#saved').style.display === 'block') return;
   const card = $('.card'); if (!card || !current) return;
   if (e.key === 'ArrowRight') { e.preventDefault(); leave(card, 'right'); }
   else if (e.key === 'ArrowLeft') { e.preventDefault(); leave(card, 'left'); }
   else if (e.key === 'ArrowUp' || e.code === 'Space') { e.preventDefault(); leave(card, 'up'); }
-  else if (e.key === 'p' || e.key === 'P') { tap(); }
+  else if (e.key === 'p' || e.key === 'P') { toggleFeedPause(); }
 });
 
-load();
+load().then(() => setTimeout(checkBlockReady, 3000));
 </script>
 </body>
 </html>
