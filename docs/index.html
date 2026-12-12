@@ -35,6 +35,10 @@
   .orp .fc { color:#ff4d4d; font-weight:800; position:relative; }
   .orp .fc::before, .orp .fc::after { content:''; position:absolute; left:50%; width:2px; height:14px; margin-left:-1px; background:rgba(255,77,77,.7); }
   .orp .fc::before { top:-26px; } .orp .fc::after { bottom:-26px; }
+  .orpe { display:flex; gap:.5em; justify-content:center; white-space:nowrap; font-size:clamp(22px,7vw,34px); font-weight:600; }
+  .orpe b { color:#ff4d4d; font-weight:800; }
+  .desk { display:none; }
+  @media (hover:hover) and (pointer:fine) { .desk { display:flex; justify-content:space-between; gap:10px; margin-top:8px; } .desk button { background:rgba(255,255,255,.12); color:var(--ink); border:0; border-radius:12px; padding:9px 16px; font-size:14px; font-weight:600; } }
   .prog { height:4px; background:rgba(255,255,255,.15); border-radius:2px; overflow:hidden; margin:6px 0 10px; }
   .prog i { display:block; height:100%; width:0; background:var(--accent); }
   .row { display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:13px; color:var(--dim); }
@@ -246,11 +250,14 @@ function next() {
     <div class="flash" id="flash"></div>
     <div class="prog"><i id="prog"></i></div>
     <div class="row"><button id="slower">Slower</button><span id="wpmv">${Math.round(wpm)} wpm</span><button id="cw">${CHUNK_WORDS} word${CHUNK_WORDS > 1 ? 's' : ''}</button><button id="faster">Faster</button></div>
-    <div class="hint" id="hint">Tap to show it all</div>`;
+    <div class="hint" id="hint">Tap to show it all</div>
+    <div class="desk"><button id="dskip">&larr; Skip</button><button id="dsave">Save &rarr;</button></div>`;
   stage.appendChild(card);
   $('#slower', card).addEventListener('pointerdown', e => { e.stopPropagation(); setWpm(wpm * 0.9); });
   $('#faster', card).addEventListener('pointerdown', e => { e.stopPropagation(); setWpm(wpm * 1.1); });
   $('#cw', card).addEventListener('pointerdown', e => { e.stopPropagation(); CHUNK_WORDS = CHUNK_WORDS % 3 + 1; try { localStorage.setItem('rr_cw', CHUNK_WORDS); } catch (x) {} const b = $('#cw'); b.textContent = CHUNK_WORDS + ' word' + (CHUNK_WORDS > 1 ? 's' : ''); if (playing) { clearTimers(); play(wordPos); } });
+  $('#dskip', card).addEventListener('pointerdown', e => { e.stopPropagation(); leave(card, 'left'); });
+  $('#dsave', card).addEventListener('pointerdown', e => { e.stopPropagation(); leave(card, 'right'); });
   attachDrag(card); play();
 }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
@@ -335,67 +342,225 @@ function leave(card, dir) {
 function showSaved() {
   clearTimers();
   const el = $('#saved'); el.style.display = 'block';
-  const rows = saved.map(s => `<div class="it"><b>${esc(s.hook)}</b><small>${esc(s.source)}${s.minutes ? ' · ' + s.minutes + ' min' : ''}</small>
+  const rows = saved.map(s => `<div class="it"><b>${esc(s.hook)}</b><small>${esc(s.source)}${s.minutes ? ' · ' + s.minutes + ' min' : ''}${done.has(s.id) ? ' · read ✓' : ''}</small>
     <div class="acts"><button class="link" data-rd="${esc(s.id)}">Read paced</button><a class="link" href="${esc(s.link)}" target="_blank" rel="noopener">Original</a><button class="link" data-rm="${esc(s.id)}">Remove</button></div></div>`).join('');
-  el.innerHTML = `<button class="link" id="back">Back to the feed</button><h2>Saved</h2>${rows || '<p style="color:var(--dim)">Nothing saved yet. Swipe right on a card to save it here.</p>'}<p style="color:var(--dim);font-size:12px;margin-top:28px;word-break:break-all">Device ID: ${esc(uid || 'not signed in yet')}</p>`;
+  el.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="link" id="back">Back to the feed</button><button class="link" id="blockBtn">Start reading block</button></div><h2>Saved</h2>${rows || '<p style="color:var(--dim)">Nothing saved yet. Swipe right on a card to save it here.</p>'}<p style="color:var(--dim);font-size:12px;margin-top:28px;word-break:break-all">Device ID: ${esc(uid || 'not signed in yet')}</p>`;
+  $('#blockBtn', el).onclick = () => blockIntro();
   el.querySelectorAll('[data-rd]').forEach(b => b.onclick = () => { const s = saved.find(x => x.id === b.dataset.rd); if (s) openReader(s); });
   $('#back', el).onclick = () => { el.style.display = 'none'; if (current && !playing) { timers.push(setTimeout(() => { record('pass', current); next(); }, AUTO_NEXT_MS)); } };
   el.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { saved = saved.filter(s => s.id !== b.dataset.rm); store.set('saved', saved); updSavedBtn(); showSaved(); });
 }
 $('#savedBtn').addEventListener('click', showSaved);
 
-// ---------- full-article reader (full text is private; family devices only) ----------
-let rd = null;
+// ---------- full-article reader and reading blocks (full text is private; family devices only) ----------
+let rd = null, blk = null;
+const textCache = new Map();
+const done = new Set(store.get('done', []));
+const baseKey = () => 'base_' + (who || 'me');
+// two words per flash only after he says yes (asked when his base pace crosses 500, then again at each next hundred); three from 650
+function wlevel(b) { return (store.get('two', '') === 'yes' && b >= 500) ? (b >= 650 ? 3 : 2) : 1; }
 function stopReader() { if (rd) { clearTimeout(rd.timer); rd.playing = false; } }
-async function openReader(item) {
-  stopReader();
-  const el = $('#reader'); el.style.display = 'block';
-  el.innerHTML = `<div class="rwrap"><div class="rtop"><button class="link" id="rclose">Close</button><a class="link" href="${esc(item.link)}" target="_blank" rel="noopener">Original site</a></div>
-    <div class="hook" style="font-size:22px">${esc(item.hook)}</div>
-    <div class="flash" id="rflash" style="font-size:18px;font-weight:500;color:var(--dim)">Loading the article...</div>
-    <div class="prog"><i id="rprog"></i></div>
-    <div class="row"><button id="rback">Back 30</button><button id="rslower">Slower</button><button id="rplay">Pause</button><button id="rfaster">Faster</button><button id="rcw">${CHUNK_WORDS} word${CHUNK_WORDS > 1 ? 's' : ''}</button></div>
-    <div class="hint" id="rhint"></div></div>`;
-  $('#rclose').onclick = () => { stopReader(); el.style.display = 'none'; };
-  const msg = t => { $('#rflash').innerHTML = `<div style="text-align:center;font-size:17px;line-height:1.45">${t}</div>`; };
-  if (!db) return msg('Not connected right now. Open this again when you are online.');
-  for (let i = 0; i < 30 && !uid; i++) await new Promise(r => setTimeout(r, 200));
-  if (!uid) return msg('Could not sign in. Check your connection and try again.');
-  let text = '';
-  try {
-    const snap = await fs.getDoc(fs.doc(db, 'fulltext', item.id));
-    if (!snap.exists()) return msg('The full text is not stored yet. It is saved after the next daily run. Use Original site for now.');
-    text = snap.data().text || '';
-  } catch (e) {
-    if (e && e.code === 'permission-denied') return msg('This device is not on the family list yet. Device ID:<br><span style="word-break:break-all;font-size:13px;color:var(--dim)">' + esc(uid) + '</span>');
-    return msg('Could not load the article. Try again in a moment.');
-  }
-  const words = text.split(/\s+/).filter(Boolean);
-  rd = { id: item.id, words, pos: Math.min(store.get('pos_' + item.id, 0), Math.max(0, words.length - 1)), playing: true, timer: null };
-  $('#rflash').style = ''; $('#rflash').className = 'flash';
-  const setPlay = on => { rd.playing = on; $('#rplay').textContent = on ? 'Pause' : 'Play'; clearTimeout(rd.timer); if (on) rstep(); };
-  $('#rplay').onclick = () => setPlay(!rd.playing);
-  $('#rflash').onclick = () => setPlay(!rd.playing);
-  $('#rback').onclick = () => { rd.pos = Math.max(0, rd.pos - 30); if (rd.playing) { clearTimeout(rd.timer); rstep(); } else rshow(); };
-  $('#rslower').onclick = () => { setWpm(wpm * 0.9); rhint(); };
-  $('#rfaster').onclick = () => { setWpm(wpm * 1.1); rhint(); };
-  $('#rcw').onclick = () => { CHUNK_WORDS = CHUNK_WORDS % 3 + 1; try { localStorage.setItem('rr_cw', CHUNK_WORDS); } catch (x) {} $('#rcw').textContent = CHUNK_WORDS + ' word' + (CHUNK_WORDS > 1 ? 's' : ''); };
-  setPlay(true);
+function orpEach(c) {                       // a focus letter in every word
+  return `<div class="orpe">${c.split(' ').map(w => { const t = w.length; let k = t <= 1 ? 0 : t <= 5 ? 1 : t <= 9 ? 2 : t <= 13 ? 3 : 4;
+    return `<span>${esc(w.slice(0, k))}<b>${esc(w[k] || '')}</b>${esc(w.slice(k + 1))}</span>`; }).join('')}</div>`;
 }
-function rhint() { if (!rd) return; $('#rhint').textContent = `${Math.round(wpm)} wpm - word ${Math.min(rd.pos + 1, rd.words.length)} of ${rd.words.length}`; }
-function rshow() {
-  const c = rd.words.slice(rd.pos, rd.pos + CHUNK_WORDS).join(' ');
-  $('#rflash').innerHTML = orp(c); $('#rprog').style.width = (rd.pos / rd.words.length * 100) + '%'; rhint();
+function params() {                          // workout: 2-minute cycles; pace climbs 20%, eases back, then one more word at a time
+  const t = rd.t, cyc = Math.floor(t / 120000), sec = (t % 120000) / 1000, W0 = wlevel(rd.base);
+  let f, w = W0;
+  if (sec < 40) f = 1 + 0.2 * sec / 40;
+  else if (sec < 60) f = 1.2 - 0.2 * (sec - 40) / 20;
+  else if (sec < 100) { f = 1 + 0.2 * (sec - 60) / 40; w = W0 < 3 ? W0 + 1 : 2; }
+  else f = 1.2 - 0.2 * (sec - 100) / 20;
+  const style = store.get('mark', '') || (cyc % 2 ? 'each' : 'mid');
+  return { cyc, w, style, wpmNow: rd.base * f };
+}
+async function getText(id) {
+  if (textCache.has(id)) return { text: textCache.get(id) };
+  if (!db) return { err: 'offline' };
+  for (let i = 0; i < 30 && !uid; i++) await new Promise(r => setTimeout(r, 200));
+  if (!uid) return { err: 'signin' };
+  try {
+    const snap = await fs.getDoc(fs.doc(db, 'fulltext', id));
+    if (!snap.exists()) return { err: 'missing' };
+    const t = snap.data().text || ''; textCache.set(id, t); return { text: t };
+  } catch (e) { return { err: e && e.code === 'permission-denied' ? 'denied' : 'fail' }; }
+}
+function errMsg(err) {
+  if (err === 'offline') return 'Not connected right now. Open this again when you are online.';
+  if (err === 'signin') return 'Could not sign in. Check your connection and try again.';
+  if (err === 'missing') return 'The full text is not stored yet. Capture it with the bookmark, or wait for the next daily run. Use Original site for now.';
+  if (err === 'denied') return 'This device is not on the family list yet. Device ID:<br><span style="word-break:break-all;font-size:13px;color:var(--dim)">' + esc(uid || '') + '</span>';
+  return 'Could not load the article. Try again in a moment.';
+}
+const rmsg = t => { const f = $('#rflash'); if (f) f.innerHTML = `<div style="text-align:center;font-size:17px;line-height:1.45">${t}</div>`; };
+
+function readerShell(title, link) {
+  const el = $('#reader'); el.style.display = 'block';
+  el.innerHTML = `<div class="rwrap"><div class="rtop"><button class="link" id="rclose">Close</button><a class="link" id="rlink" href="${esc(link || '#')}" target="_blank" rel="noopener">Original site</a></div>
+    <div class="hook" id="rtitle" style="font-size:22px">${esc(title)}</div>
+    <div class="flash" id="rflash" style="font-size:18px;font-weight:500;color:var(--dim)">Loading...</div>
+    <div class="prog"><i id="rprog"></i></div>
+    <div class="row"><button id="rback">Back 30</button><button id="rslower">Slower</button><button id="rplay">Pause</button><button id="rfaster">Faster</button></div>
+    <div class="row" style="margin-top:8px"><button id="rwk"></button><button id="rcw" style="display:none"></button><button id="rbail" style="display:none"></button><button id="rend">End block</button></div>
+    <div class="hint" id="rhint"></div></div>`;
+  const setWk = () => { if (!rd) return; $('#rwk').textContent = 'Workout: ' + (rd.workout ? 'On' : 'Off'); $('#rcw').style.display = rd.workout ? 'none' : ''; $('#rcw').textContent = CHUNK_WORDS + ' word' + (CHUNK_WORDS > 1 ? 's' : ''); };
+  const setPlay = on => { if (!rd) return; rd.playing = on; $('#rplay').textContent = on ? 'Pause' : 'Play'; clearTimeout(rd.timer); if (on) rstep(); };
+  rd = null; window.__setPlay = setPlay; window.__setWk = setWk;
+  $('#rclose').onclick = () => { if (rd && !rd.shown && (blk || (rd.workout && rd.t > 20000))) endBlock(false); else { stopReader(); blk = null; rd = null; el.style.display = 'none'; } };
+  $('#rplay').onclick = () => { if (rd && !rd.shown && !rd.prompt) setPlay(!rd.playing); };
+  $('#rflash').onclick = () => { if (rd && !rd.shown && !rd.prompt) setPlay(!rd.playing); };
+  $('#rback').onclick = () => { if (!rd) return; rd.pos = Math.max(0, rd.pos - 30); if (rd.playing) { clearTimeout(rd.timer); rstep(); } else rshow(); };
+  $('#rslower').onclick = () => { if (!rd) return; if (rd.workout) { rd.base = Math.max(80, rd.base * 0.9); rd.slowed = true; store.set(baseKey(), Math.round(rd.base)); } else setWpm(wpm * 0.9); rhint(); };
+  $('#rfaster').onclick = () => { if (!rd) return; if (rd.workout) { rd.base = Math.min(700, rd.base * 1.1); store.set(baseKey(), Math.round(rd.base)); } else setWpm(wpm * 1.1); rhint(); };
+  $('#rcw').onclick = () => { CHUNK_WORDS = CHUNK_WORDS % 3 + 1; try { localStorage.setItem('rr_cw', CHUNK_WORDS); } catch (x) {} setWk(); };
+  $('#rwk').onclick = () => { if (!rd) return; rd.workout = !rd.workout; store.set('workout', rd.workout); setWk(); rhint(); };
+  $('#rend').onclick = () => { if (rd && !rd.shown) endBlock(false); };
+  $('#rbail').onclick = () => {
+    if (!blk || !rd || rd.shown || rd.prompt || blk.bailsUsed >= blk.bails) return;
+    blk.bailsUsed++; blk.idx++; clearTimeout(rd.timer); rd.playing = false;
+    if (blk.idx >= blk.queue.length || (blk.stopAt != null && blk.idx >= blk.stopAt)) endBlock(true); else loadBlockArticle();
+  };
+}
+function newSession(words, item) {
+  return { id: item.id, item, words, pos: 0, playing: false, timer: null, workout: store.get('workout', true), base: store.get(baseKey(), wpm), t: 0, cyc: 0,
+           slowed: false, top: 0, wordsRead: 0, styleSeen: new Set(), shown: false, prompt: false, last: null };
+}
+
+// one article, from Saved
+async function openReader(item) {
+  stopReader(); blk = null;
+  readerShell(item.hook, item.link); rmsg('Loading the article...');
+  const r = await getText(item.id);
+  if (r.err) return rmsg(errMsg(r.err));
+  rd = newSession(r.text.split(/\s+/).filter(Boolean), item);
+  rd.pos = Math.min(store.get('pos_' + item.id, 0), Math.max(0, rd.words.length - 1));
+  $('#rflash').style = ''; $('#rflash').className = 'flash'; window.__setWk(); window.__setPlay(true);
+}
+
+// a reading block from the queue
+async function blockIntro() {
+  stopReader(); blk = null;
+  const queue = saved.filter(s => !done.has(s.id));
+  readerShell('Reading block', ''); $('#rlink').style.display = 'none'; $('#rplay').parentNode.style.display = 'none'; $('#rwk').parentNode.style.display = 'none';
+  rmsg('Checking your queue...');
+  const ready = []; let missing = 0, denied = false;
+  for (let i = 0; i < queue.length; i += 6) {
+    const batch = queue.slice(i, i + 6);
+    const res = await Promise.all(batch.map(q => getText(q.id)));
+    res.forEach((r, j) => { if (r.text) ready.push({ ...batch[j], words: r.text.split(/\s+/).filter(Boolean).length }); else { missing++; if (r.err === 'denied') denied = true; } });
+  }
+  if (!ready.length) return rmsg(denied ? errMsg('denied') : 'No saved articles have their full text stored yet. Capture articles with the bookmark, then try again.');
+  const base = store.get(baseKey(), wpm), mins = ready.reduce((a, r) => a + r.words, 0) / base, target = store.get('target', 15);
+  const f = $('#rflash'); f.className = 'flash'; f.style = 'flex-direction:column;align-items:stretch;font-size:17px;font-weight:500;text-align:left;overflow:auto;justify-content:flex-start;padding-top:8px';
+  f.innerHTML = `<div style="font-size:22px;font-weight:800;margin-bottom:8px">You're about to start reading</div>
+    <div style="line-height:1.5">${ready.length} full article${ready.length > 1 ? 's' : ''} in your queue, about ${Math.round(mins)} minutes of text at ${Math.round(base)} wpm.${missing ? ` ${missing} saved item${missing > 1 ? 's have' : ' has'} no stored text yet and will be skipped.` : ''}</div>
+    <div style="margin:10px 0;color:var(--dim);font-size:15px;line-height:1.4">${ready.slice(0, 6).map(r => esc(r.hook)).join('<br>')}${ready.length > 6 ? '<br>and more' : ''}</div>
+    <label style="margin-top:6px">Target reading time (minutes)<br><input id="btarget" type="number" min="1" max="120" value="${target}" style="margin-top:6px;width:90px;font-size:20px;padding:8px;border-radius:10px;border:0"></label>
+    <div id="bnote" style="margin:8px 0;color:var(--dim);font-size:14px"></div>
+    <button class="link" id="bgo" style="margin-top:6px;font-size:18px;padding:12px">Start</button>`;
+  const note = () => { const t = Math.max(1, +$('#btarget').value || 15), need = t * 1.8;
+    $('#bnote').textContent = mins >= need ? 'Plenty queued, so you can bail out of a few.' : `A little short for bail-outs. About ${Math.round(need)} minutes of text would be comfortable.`; };
+  note(); $('#btarget').oninput = note;
+  $('#bgo').onclick = async () => {
+    const t = Math.max(1, +$('#btarget').value || 15); store.set('target', t);
+    blk = { queue: ready, idx: 0, targetMs: t * 60000, bails: 3, bailsUsed: 0, finished: 0, over: false, finishOnly: false, stopAt: null, target: t };
+    const first = ready[0], r = await getText(first.id);
+    $('#rplay').parentNode.style.display = ''; $('#rwk').parentNode.style.display = '';
+    rd = newSession(r.text.split(/\s+/).filter(Boolean), first); window.__setWk();
+    $('#rflash').style = ''; $('#rflash').className = 'flash'; loadBlockArticle();
+  };
+}
+function loadBlockArticle() {
+  const it = blk.queue[blk.idx], text = textCache.get(it.id) || '';
+  rd.words = text.split(/\s+/).filter(Boolean); rd.pos = 0; rd.id = it.id; rd.item = it; rd.shown = false;
+  $('#rtitle').textContent = it.hook; $('#rlink').href = it.link; $('#rlink').style.display = '';
+  const left = blk.bails - blk.bailsUsed; const bb = $('#rbail'); bb.style.display = ''; bb.textContent = `Bail out (${left} left)`; bb.disabled = left <= 0;
+  $('#rflash').innerHTML = `<div style="text-align:center;font-size:20px;line-height:1.4;color:var(--dim)">Article ${blk.idx + 1} of ${blk.queue.length}<br><span style="color:var(--ink);font-weight:700">${esc(it.hook)}</span></div>`;
+  $('#rprog').style.width = '0%'; $('#rplay').textContent = 'Pause'; rd.playing = true; clearTimeout(rd.timer);
+  rd.timer = setTimeout(() => { if (rd && rd.playing && !rd.shown) rstep(); }, 1800);
+}
+function articleDone() {
+  done.add(rd.id); store.set('done', [...done]); store.set('pos_' + rd.id, 0);
+  if (!blk) return endBlock(true);
+  blk.finished++; blk.idx++;
+  if (blk.finishOnly || blk.idx >= blk.queue.length || (blk.stopAt != null && blk.idx >= blk.stopAt)) return endBlock(true);
+  loadBlockArticle();
+}
+function targetPrompt() {
+  rd.playing = false; rd.prompt = true; clearTimeout(rd.timer);
+  const remaining = blk.queue.length - blk.idx - 1;
+  const f = $('#rflash'); f.className = 'flash'; f.style = 'flex-direction:column;align-items:center;font-size:18px;font-weight:500;text-align:center;justify-content:center';
+  f.innerHTML = `<div style="font-size:24px;font-weight:800;margin-bottom:10px">You hit your ${blk.target} minutes</div>
+    <div style="color:var(--dim);margin-bottom:12px">${remaining} more article${remaining === 1 ? '' : 's'} in the queue after this one.</div>
+    <button class="link" id="pfin" style="margin:4px;font-size:17px;padding:12px">Finish this article</button>
+    <div style="margin:4px"><button class="link" id="pmore" style="font-size:17px;padding:12px">Read more:</button> <input id="pn" type="number" min="1" max="${Math.max(remaining, 1)}" value="${Math.max(remaining, 1)}" style="width:64px;font-size:18px;padding:8px;border-radius:10px;border:0"> article${remaining === 1 ? '' : 's'}</div>
+    <button class="link" id="pexit" style="margin:4px;font-size:17px;padding:12px">Exit</button>`;
+  const resume = () => { rd.prompt = false; rd.playing = true; $('#rflash').style = ''; $('#rflash').className = 'flash'; $('#rplay').textContent = 'Pause'; rstep(); };
+  $('#pfin').onclick = () => { blk.finishOnly = true; resume(); };
+  $('#pmore').onclick = () => { const n = Math.max(1, Math.min(remaining, +$('#pn').value || 1)); if (remaining < 1) { blk.finishOnly = true; } else blk.stopAt = blk.idx + 1 + n; resume(); };
+  $('#pexit').onclick = () => { rd.prompt = false; endBlock(false); };
+}
+function rhint() {
+  if (!rd) return; const p = rd.workout ? (rd.last || params()) : { wpmNow: wpm, w: CHUNK_WORDS };
+  const m = Math.floor(rd.t / 60000), sc = String(Math.floor(rd.t / 1000) % 60).padStart(2, '0');
+  const tgt = blk ? '/' + blk.target + ':00' : '';
+  $('#rhint').textContent = `${Math.round(rd.workout ? (rd.last ? rd.last.wpmNow : rd.base) : wpm)} wpm - ${p.w} word${p.w > 1 ? 's' : ''} - ${m}:${sc}${tgt} - word ${Math.min(rd.pos + 1, rd.words.length)} of ${rd.words.length}`;
+}
+function rshow(p) {
+  const w = p ? p.w : CHUNK_WORDS; const c = rd.words.slice(rd.pos, rd.pos + w).join(' ');
+  $('#rflash').innerHTML = (p && p.w > 1 && p.style === 'each') ? orpEach(c) : orp(c);
+  $('#rprog').style.width = (rd.pos / rd.words.length * 100) + '%'; rhint();
 }
 function rstep() {
   if (!rd || !rd.playing) return;
-  if (rd.pos >= rd.words.length) { store.set('pos_' + rd.id, 0); $('#rflash').innerHTML = '<div style="text-align:center;font-size:24px">Finished</div>'; $('#rprog').style.width = '100%'; rd.playing = false; $('#rplay').textContent = 'Play'; return; }
-  rshow(); store.set('pos_' + rd.id, rd.pos);
-  const c = rd.words.slice(rd.pos, rd.pos + CHUNK_WORDS).join(' '); const n = Math.min(CHUNK_WORDS, rd.words.length - rd.pos);
-  let ms = n / wpm * 60000; const longest = Math.max(...c.split(' ').map(x => x.length)); if (longest > 8) ms *= 1.2;
+  if (blk && !blk.over && rd.t >= blk.targetMs) { blk.over = true; return targetPrompt(); }
+  if (rd.pos >= rd.words.length) return articleDone();
+  const p = rd.workout ? params() : { cyc: rd.cyc, w: CHUNK_WORDS, style: 'mid', wpmNow: wpm };
+  if (rd.workout && p.cyc > rd.cyc) { if (!rd.slowed) rd.base *= 1.02; rd.slowed = false; rd.cyc = p.cyc; store.set(baseKey(), Math.round(rd.base)); }
+  rd.last = p; rd.top = Math.max(rd.top, p.wpmNow); if (p.w > 1) rd.styleSeen.add(p.style);
+  rshow(p); if (!blk) store.set('pos_' + rd.id, rd.pos);
+  const c = rd.words.slice(rd.pos, rd.pos + p.w).join(' '); const n = Math.min(p.w, rd.words.length - rd.pos);
+  let ms = n / p.wpmNow * 60000; const longest = Math.max(...c.split(' ').map(x => x.length)); if (longest > 8) ms *= 1.2;
   if (/[.!?]["”’)]?$/.test(c)) ms += 280; else if (/[,;:]$/.test(c)) ms += 120;
-  rd.pos += n; rd.timer = setTimeout(rstep, ms);
+  rd.t += ms; rd.wordsRead += n; rd.pos += n; rd.timer = setTimeout(rstep, ms);
 }
+function endBlock(finished) {
+  if (!rd) return; stopReader(); rd.shown = true; rd.prompt = false;
+  if (rd.workout) store.set(baseKey(), Math.round(rd.base));
+  const mins = rd.t / 60000, avg = mins > 0 ? Math.round(rd.wordsRead / mins) : 0;
+  const askMark = rd.workout && rd.styleSeen.has('mid') && rd.styleSeen.has('each') && !store.get('mark', '');
+  const askTwo = rd.workout && store.get('two', '') !== 'yes' && rd.base >= store.get('twoAskAt', 500);
+  const f = $('#rflash'); f.style = ''; f.className = 'flash'; $('#rprog').style.width = '100%';
+  const bl = blk ? `<br>Articles finished: ${blk.finished}, bail-outs used: ${blk.bailsUsed} of ${blk.bails}` : '';
+  f.innerHTML = `<div style="text-align:center;font-size:18px;line-height:1.5;font-weight:500">
+    <div style="font-size:26px;font-weight:800;margin-bottom:8px">${finished ? 'Finished' : 'Block ended'}</div>
+    ${rd.wordsRead} words in ${mins.toFixed(1)} min${bl}<br>Average ${avg} wpm${rd.workout ? `, top ${Math.round(rd.top)} wpm<br>Next time starts at ${Math.round(rd.base)} wpm` : ''}
+    ${askTwo ? `<div style="margin-top:16px;color:var(--dim)">Your base pace is ${Math.round(rd.base)} wpm. Make two words per flash your default?</div>
+    <div style="display:flex;gap:10px;justify-content:center;margin-top:8px"><button class="link" id="two-y">Yes, two words</button><button class="link" id="two-n">Not yet</button></div>` : ''}
+    ${askMark ? `<div style="margin-top:16px;color:var(--dim)">Which focus-mark style did you prefer for multiple words?</div>
+    <div style="display:flex;gap:10px;justify-content:center;margin-top:8px"><button class="link" id="mk-each">A mark in each word</button><button class="link" id="mk-mid">One mark in the middle</button></div>` : ''}</div>`;
+  if (askTwo) {
+    $('#two-y').onclick = () => { store.set('two', 'yes'); $('#two-y').textContent = 'Saved'; };
+    $('#two-n').onclick = () => { store.set('twoAskAt', Math.floor(rd.base / 100) * 100 + 100); $('#two-n').textContent = 'OK, I will ask again later'; };
+  }
+  if (askMark) {
+    $('#mk-each').onclick = () => { store.set('mark', 'each'); $('#mk-each').textContent = 'Saved'; };
+    $('#mk-mid').onclick = () => { store.set('mark', 'mid'); $('#mk-mid').textContent = 'Saved'; };
+  }
+  $('#rhint').textContent = ''; $('#rbail').style.display = 'none';
+}
+
+// ---------- computer controls: arrow keys and buttons ----------
+document.addEventListener('keydown', e => {
+  if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  if ($('#reader').style.display === 'block') { if (e.code === 'Space' && rd && !rd.shown && !rd.prompt) { e.preventDefault(); $('#rplay').click(); } return; }
+  if ($('#saved').style.display === 'block') return;
+  const card = $('.card'); if (!card || !current) return;
+  if (e.key === 'ArrowRight') { e.preventDefault(); leave(card, 'right'); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); leave(card, 'left'); }
+  else if (e.key === 'ArrowUp' || e.code === 'Space') { e.preventDefault(); leave(card, 'up'); }
+  else if (e.key === 'p' || e.key === 'P') { tap(); }
+});
 
 load();
 </script>
