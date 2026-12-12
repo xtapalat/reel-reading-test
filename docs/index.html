@@ -449,7 +449,7 @@ function params() {                          // workout: 2-minute cycles; pace c
   let f, w = W0;
   if (sec < 40) f = 1 + 0.2 * sec / 40;
   else if (sec < 60) f = 1.2 - 0.2 * (sec - 40) / 20;
-  else if (sec < 100) { f = 1 + 0.2 * (sec - 60) / 40; if (o.words !== 'single') w = W0 < 3 ? W0 + 1 : 2; }
+  else if (sec < 100) f = 1 + 0.2 * (sec - 60) / 40;      // word count stays exactly as ticked
   else f = 1.2 - 0.2 * (sec - 100) / 20;
   return { cyc, w, o, key: DIMS.map(d => o[d.k]).join('/'), wpmNow: rd.base * f };
 }
