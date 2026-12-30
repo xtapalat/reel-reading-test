@@ -66,7 +66,7 @@
   #saved .it b { display:block; font-size:17px; margin-bottom:4px; } #saved .it small { color:var(--dim); }
   #saved .it .acts { margin-top:10px; display:flex; gap:8px; }
   .empty { text-align:center; padding:0 28px; } .empty h2 { font-size:28px; } .empty p { color:var(--dim); font-size:17px; line-height:1.45; }
-  #reader { position:fixed; inset:0; z-index:12; background:var(--bg); display:none; padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px); }
+  #reader { touch-action:pan-y; position:fixed; inset:0; z-index:12; background:var(--bg); display:none; padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px); }
   .rwrap { max-width:520px; margin:0 auto; height:100%; display:flex; flex-direction:column; }
   .rtop { display:flex; justify-content:space-between; gap:10px; }
   .rwrap .row { flex-wrap:wrap; justify-content:center; }
@@ -431,7 +431,7 @@ function phraseSize(pos, w) {              // chunk ends at a comma or sentence 
   return n;
 }
 const DIMS = [
-  { k: 'words', t: 'Words per flash', d: ['single', 'two', 'three', 'phrase'], o: [['single', 'One word'], ['two', 'Two words'], ['three', 'Three words'], ['phrase', 'Phrase-aware groups (up to three)']] },
+  { k: 'words', t: 'Words per flash', d: ['auto'], o: [['auto', 'Training decides (follows your comprehension)'], ['single', 'One word'], ['two', 'Two words'], ['three', 'Three words'], ['phrase', 'Phrase-aware groups (up to three)']] },
   { k: 'mark', t: 'Focus mark', d: ['letter'], o: [['letter', 'Red letter with center marks'], ['hash', 'Center marks only, no colored letter'], ['each', 'Red letter in each word'], ['none', 'No mark']] },
   { k: 'alt', t: 'Alternate word colors', d: ['off'], o: [['off', 'Off'], ['on', 'Alternate colors between words'], ['flash', 'Alternate colors between flashes (each flash one color)']] },
   { k: 'dim', t: 'Dim the neighbors of the focus word', d: ['off'], o: [['off', 'Off'], ['on', 'On']] },
@@ -445,14 +445,16 @@ const DEFO = Object.fromEntries(DIMS.map(d => [d.k, d.d[0]]));
 function params() {                          // workout: 2-minute cycles; pace climbs 20%, eases back, then one more word at a time
   const t = rd.t, cyc = Math.floor(t / 120000), sec = (t % 120000) / 1000;
   let rem = cyc; const o = {}; for (const d of DIMS) { const sel = dimSel(d); o[d.k] = sel[rem % sel.length]; rem = Math.floor(rem / sel.length); }   // each cycle moves through the ticked combinations
-  const W0 = { single: 1, two: 2, three: 3, phrase: 3 }[o.words];
+  const ph = rd.phase || 'span', L = rd.span || 1, spanW = Math.min(3, L + 1);
+  const W0 = o.words === 'auto' ? (ph === 'speed' ? Math.max(1, L - 1) : spanW) : { single: 1, two: 2, three: 3, phrase: 3 }[o.words];
   let f, w = W0;
   if (sec < 40) f = 1 + 0.2 * sec / 40;
   else if (sec < 60) f = 1.2 - 0.2 * (sec - 40) / 20;
   else if (sec < 100) f = 1 + 0.2 * (sec - 60) / 40;      // word count stays exactly as ticked
   else f = 1.2 - 0.2 * (sec - 100) / 20;
   const warm = Math.min(1, 0.75 + 0.25 * Math.max(0, rd.t - (rd.artT0 || 0)) / 45000);      // each article starts at 75% of the pace and climbs back over 45 seconds
-  return { cyc, w, o, key: DIMS.map(d => o[d.k]).join('/'), wpmNow: rd.base * f * warm };
+  const pace = o.words === 'auto' ? phasePace(ph) : rd.base;      // speed push: small span, much faster flashes; span push: more words; blend: a bit of both. Each has its own pace
+  return { cyc, w, o, key: DIMS.map(d => o[d.k]).join('/'), wpmNow: pace * f * warm };
 }
 const HUE_TO = [['Red', 5], ['Yellow', 62], ['Green', 125], ['Light blue', 200], ['Purple', 275], ['Pink', 330]];
 const hueCols = (d, sh, to) => ({ fa0: 'hsl(45,100%,72%)', fa1: `hsl(${Math.round(45 + ((to - 45 + 540) % 360 - 180) * d / 100 + 360) % 360},100%,${Math.round(72 - sh * 0.32)}%)`, tw1: `hsl(${to},${Math.round(d)}%,${Math.round(100 - d * 0.25 - sh * 0.2)}%)` });      // d: 0 = same hue, 100 = amber to light blue; sh: how much darker the second color is
@@ -527,6 +529,7 @@ const rmsg = t => { const f = $('#rflash'); if (f) f.innerHTML = `<div style="te
 function readerShell(title, link) {
   const el = $('#reader'); el.style.display = 'block';
   el.innerHTML = `<div class="rwrap"><div class="rtop"><button class="link" id="rclose">Close</button><a class="link" id="rlink" href="${esc(link || '#')}" target="_blank" rel="noopener">Original site</a></div>
+    <div id="rphase" style="display:none;align-self:flex-start;font-size:13px;font-weight:800;letter-spacing:.08em;padding:5px 11px;border-radius:999px;margin-bottom:6px"></div>
     <div class="hook" id="rtitle" style="font-size:22px">${esc(title)}</div>
     <div class="flash" id="rflash" style="font-size:18px;font-weight:500;color:var(--dim)">Loading...</div>
     <div class="prog"><i id="rprog"></i></div>
@@ -541,8 +544,8 @@ function readerShell(title, link) {
   $('#rplay').onclick = () => { if (rd && !rd.shown && !rd.prompt) setPlay(!rd.playing); };
   $('#rflash').onclick = e => { if (e.target.closest('button,input,a')) return; if (rd && !rd.shown && !rd.prompt) setPlay(!rd.playing); };
   $('#rback').onclick = () => { if (!rd) return; rd.pos = Math.max(0, rd.pos - 30); if (rd.playing) { clearTimeout(rd.timer); rstep(); } else rshow(); };
-  $('#rslower').onclick = () => { if (!rd) return; if (rd.workout) { rd.base = Math.max(80, rd.base * 0.9); rd.slowed = true; store.set(baseKey(), Math.round(rd.base)); } else setWpm(wpm * 0.9); rhint(); };
-  $('#rfaster').onclick = () => { if (!rd) return; if (rd.workout) { rd.base = Math.min(700, rd.base * 1.1); store.set(baseKey(), Math.round(rd.base)); } else setWpm(wpm * 1.1); rhint(); };
+  $('#rslower').onclick = () => { if (!rd) return; if (rd.workout) { rd.base = Math.max(80, rd.base * 0.9); rd.slowed = true; store.set(baseKey(), Math.round(rd.base)); scalePaces(0.9); } else setWpm(wpm * 0.9); rhint(); };
+  $('#rfaster').onclick = () => { if (!rd) return; if (rd.workout) { rd.base = Math.min(700, rd.base * 1.1); store.set(baseKey(), Math.round(rd.base)); scalePaces(1.1); } else setWpm(wpm * 1.1); rhint(); };
   $('#rcw').onclick = () => { CHUNK_WORDS = CHUNK_WORDS % 3 + 1; try { localStorage.setItem('rr_cw', CHUNK_WORDS); } catch (x) {} setWk(); };
   $('#rwk').onclick = () => { if (!rd) return; rd.workout = !rd.workout; store.set('workout', rd.workout); setWk(); rhint(); };
   $('#rend').onclick = () => { if (rd && !rd.shown) endBlock(false); };
@@ -550,8 +553,8 @@ function readerShell(title, link) {
   $('#rsty').onclick = () => stylePanel();
   // swipe left anywhere on the reading screen leaves the article (counts as a bail-out)
   let sx = 0, sy = 0, down = false;
-  el.onpointerdown = e => { if (e.target.closest('button,a,input')) return; down = true; sx = e.clientX; sy = e.clientY; };
-  el.onpointerup = e => { if (!down) return; down = false; const dx = e.clientX - sx, dy = e.clientY - sy; if (dx < -80 && Math.abs(dy) < 70) bail(); };
+  el.onpointerdown = e => { if (e.target.closest('button,a,input,#rstyles')) return; down = true; sx = e.clientX; sy = e.clientY; };
+  el.onpointerup = e => { if (!down) return; down = false; const dx = e.clientX - sx, dy = e.clientY - sy; if (Math.abs(dx) > 80 && Math.abs(dy) < 70) { if (blk) bail(); else { const c = $('#rclose'); if (c) c.click(); } } };      // swipe either way: next article in a block, otherwise back to Saved
   el.onpointercancel = () => { down = false; };
 }
 function stylePanel(first) {
@@ -608,8 +611,8 @@ async function openReader(item) {
   stopReader(); blk = null;
   readerShell(item.hook, item.link); rmsg('Loading the article...');
   const r = await getText(item.id);
-  if (r.err) return rmsg(errMsg(r.err));
-  rd = newSession(r.text.split(/\s+/).filter(Boolean), item);
+  if (r.err) { $('#rctl').style.display = 'none'; return rmsg(errMsg(r.err) + (r.err === 'missing' ? `<div style="margin-top:14px"><a class="link" href="${esc(item.link)}" target="_blank" rel="noopener" style="font-size:18px;padding:12px 18px">Open the original article</a></div>` : '')); }
+  rd = newSession(r.text.split(/\s+/).filter(Boolean), item); startPhase();
   rd.pos = Math.min(store.get('pos_' + item.id, 0), Math.max(0, rd.words.length - 1));
   $('#rflash').style = ''; $('#rflash').className = 'flash'; window.__setWk(); window.__setPlay(true);
 }
@@ -658,12 +661,40 @@ async function blockIntro() {
     $('#rflash').style = ''; $('#rflash').className = 'flash'; loadBlockArticle();
   };
 }
+const spanKey = () => 'span_' + (who || 'me');
+const PH_MULT = { speed: 1.15, span: 1.0, blend: 1.07 };
+const ppKey = ph => 'pp_' + (who || 'me') + '_' + ph;
+const phasePace = ph => +store.get(ppKey(ph), 0) || rd.base * PH_MULT[ph];       // each training phase keeps its own pace
+const setPhasePace = (ph, v) => store.set(ppKey(ph), Math.round(Math.max(80, v)));
+const scalePaces = f => ['speed', 'span', 'blend'].forEach(ph => { if (+store.get(ppKey(ph), 0)) setPhasePace(ph, +store.get(ppKey(ph), 0) * f); });
+function syncBase() { rd.base = (phasePace('speed') / PH_MULT.speed + phasePace('span') + phasePace('blend') / PH_MULT.blend) / 3; store.set(baseKey(), Math.round(rd.base)); }
+const PHASE_LABEL = { speed: 'Speed push', span: 'Span push', blend: 'Blend' };
+const PH_ORDER = ['speed', 'span', 'blend'], PH_COL = { speed: '#ff9f43', span: '#5ab0ff', blend: '#c08bff' };
+function showPhase() {
+  const bd = $('#rphase'); if (!bd || !rd || !rd.phase) return;
+  bd.textContent = PHASE_LABEL[rd.phase].toUpperCase() + '  (tap to switch)';
+  bd.style.cssText = `display:block;align-self:flex-start;cursor:pointer;font-size:13px;font-weight:800;letter-spacing:.08em;padding:5px 11px;border-radius:999px;margin-bottom:6px;color:#111;background:${PH_COL[rd.phase]}`;
+  bd.onclick = () => { const k = 'phaseN_' + (who || 'me'), n = (PH_ORDER.indexOf(rd.phase) + 1) % 3; store.set(k, n); rd.phase = PH_ORDER[n]; rd.t0 = null; showPhase(); rhint(); };
+}
+function startPhase() {                    // phase stays the same until an article is completed (bailing out does not advance it)
+  if (!rd || !rd.workout) return; const n = store.get('phaseN_' + (who || 'me'), 0) % 3;
+  rd.phase = PH_ORDER[n]; rd.span = store.get(spanKey(), 1); showPhase();
+}
+function trainUpdate(r) {                  // comprehension moves each phase's pace, and the span level, separately
+  if (!rd || !rd.workout) return; const ph = rd.phase, pk = 'spanProg_' + (who || 'me');
+  let sp = store.get(spanKey(), 1), prog = store.get(pk, 0), pp = phasePace(ph);
+  if (r === 'good') { pp *= ph === 'speed' ? 1.03 : 1.02; if (ph === 'blend') prog += 0.5; else if (ph === 'span') prog += 1; }
+  else if (r === 'bad') { pp *= ph === 'speed' ? 0.97 : 0.98; if (ph !== 'speed') prog = 0; }
+  if (prog >= 2 && sp < 3) { sp++; prog = 0; }
+  setPhasePace(ph, pp); rd.span = sp; store.set(spanKey(), sp); store.set(pk, prog); syncBase();
+}
 function loadBlockArticle() {
+  startPhase(); rd.hintT = null; rd.last = null;
   const it = blk.queue[blk.idx], text = textCache.get(it.id) || '';
   rd.words = text.split(/\s+/).filter(Boolean); rd.pos = 0; rd.id = it.id; rd.item = it; rd.shown = false; rd.artT0 = rd.t;
   $('#rtitle').textContent = it.hook; $('#rlink').href = it.link; $('#rlink').style.display = '';
   const bb = $('#rbail'); bb.style.display = ''; bb.textContent = 'Next article'; bb.disabled = false;
-  $('#rflash').innerHTML = `<div style="text-align:center;font-size:20px;line-height:1.4;color:var(--dim)">Article ${blk.idx + 1} of ${blk.queue.length}<br><span style="color:var(--ink);font-weight:700">${esc(it.hook)}</span></div>`;
+  $('#rflash').innerHTML = `<div style="text-align:center;font-size:20px;line-height:1.4;color:var(--dim)">Article ${blk.idx + 1} of ${blk.queue.length}${rd.phase ? ' - ' + PHASE_LABEL[rd.phase] : ''}<br><span style="color:var(--ink);font-weight:700">${esc(it.hook)}</span></div>`;
   $('#rprog').style.width = '0%'; $('#rplay').textContent = 'Pause'; rd.playing = true; clearTimeout(rd.timer);
   rd.timer = setTimeout(() => { if (rd && rd.playing && !rd.shown) rstep(); }, 1200);
   const mine = rd.id;      // safety net: if the first words have not started, start them
@@ -679,6 +710,25 @@ function archiveItem(id) {            // read through, or bailed out: leaves Sav
 }
 function articleDone() {
   archiveItem(rd.id); store.set('done', [...done]); store.set('pos_' + rd.id, 0);
+  rd.playing = false; rd.prompt = true; clearTimeout(rd.timer);
+  const pace = Math.round(rd.last ? rd.last.wpmNow : rd.base);
+  const f = $('#rflash'); f.className = 'flash'; f.style = 'flex-direction:column;align-items:center;font-size:18px;font-weight:500;text-align:center;justify-content:center';
+  f.innerHTML = `<div style="font-size:22px;font-weight:800;margin-bottom:6px">How was comprehension?</div>
+    <div style="color:var(--dim);margin-bottom:14px">At about ${pace} wpm</div>
+    <div style="display:flex;gap:10px"><button class="link" data-c="good" style="font-size:18px;padding:14px 18px">Good</button><button class="link" data-c="okay" style="font-size:18px;padding:14px 18px">Okay</button><button class="link" data-c="bad" style="font-size:18px;padding:14px 18px">Bad</button></div>`;
+  f.querySelectorAll('[data-c]').forEach(b => b.onclick = e => { e.stopPropagation(); rated(b.dataset.c, pace); });
+}
+function rated(r, pace) {
+  trainUpdate(r); if (rd && rd.workout) store.set('phaseN_' + (who || 'me'), (store.get('phaseN_' + (who || 'me'), 0) + 1) % 3);
+  const log = store.get('comp', []); log.push({ id: rd.id, r, wpm: pace, ts: Date.now() }); store.set('comp', log.slice(-500));
+  rd.prompt = false;
+  const run = r === 'bad' ? store.get('badRun', 0) + 1 : 0; store.set('badRun', run);
+  if (run >= 2) {                           // two bad in a row: end the block, drop 20 wpm below the pace you were at, and restart the training loop from there
+    store.set('badRun', 0);
+    const nb = Math.max(100, pace - 20);
+    if (rd.workout) { rd.base = nb; store.set(baseKey(), nb); if (rd.phase) { setPhasePace(rd.phase, nb); syncBase(); } }
+    return endBlock(false, rd.workout ? nb : 0);
+  }
   if (!blk) return endBlock(true);
   blk.finished++; blk.idx++;
   if (blk.finishOnly || blk.idx >= blk.queue.length || (blk.stopAt != null && blk.idx >= blk.stopAt)) return endBlock(true);
@@ -701,8 +751,8 @@ function targetPrompt() {
 function rhint() {
   if (!rd) return; const p = rd.workout ? (rd.last || params()) : { wpmNow: wpm, w: CHUNK_WORDS };
   const m = Math.floor(rd.t / 60000), sc = String(Math.floor(rd.t / 1000) % 60).padStart(2, '0');
-  const tgt = blk ? '/' + blk.target + ':00' : ''; const sw = blk ? ' - swipe left for next article' : '';
-  $('#rhint').textContent = `${Math.round(rd.workout ? (rd.last ? rd.last.wpmNow : rd.base) : wpm)} wpm - ${p.w} word${p.w > 1 ? 's' : ''} - ${m}:${sc}${tgt} - word ${Math.min(rd.pos + 1, rd.words.length)} of ${rd.words.length}${sw}`;
+  const tgt = blk ? '/' + blk.target + ':00' : ''; const sw = blk ? ' - swipe for next article' : '';
+  $('#rhint').textContent = `${Math.round(rd.workout ? (rd.last ? rd.last.wpmNow : rd.base) : wpm)} wpm - ${p.w} word${p.w > 1 ? 's' : ''}${rd.phase ? ' - ' + PHASE_LABEL[rd.phase] : ''} - ${m}:${sc}${tgt} - word ${Math.min(rd.pos + 1, rd.words.length)} of ${rd.words.length}${sw}`;
 }
 function rshow(p) {
   if (!p) p = rd.last || { w: CHUNK_WORDS, o: { ...DEFO, words: CHUNK_WORDS > 1 ? 'two' : 'single' } };
@@ -719,7 +769,9 @@ function rstep2() {
   if (blk && !blk.over && rd.t >= blk.targetMs) { blk.over = true; return targetPrompt(); }
   if (rd.pos >= rd.words.length) return articleDone();
   const p = rd.workout ? params() : { cyc: rd.cyc, w: CHUNK_WORDS, o: { ...DEFO, words: CHUNK_WORDS > 1 ? 'two' : 'single' }, key: 'manual', wpmNow: wpm };
-  if (rd.workout && p.cyc > rd.cyc) { if (!rd.slowed) rd.base *= 1.02; rd.slowed = false; rd.cyc = p.cyc; store.set(baseKey(), Math.round(rd.base)); }
+  if (rd.workout && p.cyc > rd.cyc) {      // creep: each finished 2-minute cycle nudges the current phase's pace up 2% unless you pressed Slower; comprehension checks pull it back down
+    if (!rd.slowed && rd.phase && p.o.words === 'auto') { setPhasePace(rd.phase, phasePace(rd.phase) * 1.02); syncBase(); } else if (!rd.slowed && !rd.phase) rd.base *= 1.02;
+    rd.slowed = false; rd.cyc = p.cyc; store.set(baseKey(), Math.round(rd.base)); }
   rd.fn = (rd.fn || 0) + 1; rd.last = p; rd.top = Math.max(rd.top, p.wpmNow); rd.styleSeen.add(p.key);
   rshow(p); if (!blk) store.set('pos_' + rd.id, rd.pos);
   const take = takeOf(p);
@@ -730,7 +782,7 @@ function rstep2() {
     if (/[.!?]["”’)]?$/.test(c)) ms += 280; else if (/[,;:]$/.test(c)) ms += 120; }
   rd.t += ms; rd.wordsRead += n; rd.pos += n; rd.timer = setTimeout(rstep, ms);
 }
-function endBlock(finished) {
+function endBlock(finished, slowTo) {
   if (!rd) return; stopReader(); rd.shown = true; rd.prompt = false;
   if (rd.workout) store.set(baseKey(), Math.round(rd.base));
   const mins = rd.t / 60000, avg = mins > 0 ? Math.round(rd.wordsRead / mins) : 0;
@@ -740,11 +792,13 @@ function endBlock(finished) {
   const bl = blk ? `<br>Articles finished: ${blk.finished}, skipped: ${blk.skipped}` : '';
   f.innerHTML = `<div style="text-align:center;font-size:18px;line-height:1.5;font-weight:500">
     <div style="font-size:26px;font-weight:800;margin-bottom:8px">${finished ? 'Finished' : 'Block ended'}</div>
+    ${slowTo ? `<div style="color:var(--dim);margin:0 0 10px;line-height:1.4">Comprehension was bad twice in a row, so the block ended. Your base pace is now ${slowTo} wpm, 20 below where you were. The training loop starts again from there.</div>` : ''}
     ${rd.wordsRead} words in ${mins.toFixed(1)} min${bl}<br>Average ${avg} wpm${rd.workout ? `, top ${Math.round(rd.top)} wpm<br>Next time starts at ${Math.round(rd.base)} wpm` : ''}
     ${askTwo ? `<div style="margin-top:16px;color:var(--dim)">Your base pace is ${Math.round(rd.base)} wpm. Make two words per flash your default?</div>
     <div style="display:flex;gap:10px;justify-content:center;margin-top:8px"><button class="link" id="two-y">Yes, two words</button><button class="link" id="two-n">Not yet</button></div>` : ''}
     ${askMark ? `<div style="margin-top:16px;color:var(--dim);line-height:1.4">You have now seen your reading styles. Open Styles to choose which options stay in your rotation.</div>
     <div style="display:flex;gap:10px;justify-content:center;margin-top:8px"><button class="link" id="mk-choose">Open Styles</button><button class="link" id="mk-keep">Keep all rotating</button></div>` : ''}</div>`;
+  if (slowTo) { const nx = document.createElement('div'); nx.innerHTML = '<button class="link" id="nextblk" style="margin-top:14px;font-size:18px;padding:12px 20px">Start the next block</button>'; f.firstElementChild.appendChild(nx); $('#nextblk').onclick = e => { e.stopPropagation(); blockIntro(); }; }
   if (askTwo) {
     $('#two-y').onclick = () => { store.set('two', 'yes'); $('#two-y').textContent = 'Saved'; };
     $('#two-n').onclick = () => { store.set('twoAskAt', Math.floor(rd.base / 100) * 100 + 100); $('#two-n').textContent = 'OK, I will ask again later'; };
