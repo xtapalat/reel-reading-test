@@ -677,11 +677,19 @@ const scalePaces = f => ['speed', 'span', 'blend'].forEach(ph => { if (+store.ge
 function syncBase() { rd.base = (phasePace('speed') / PH_MULT.speed + phasePace('span') + phasePace('blend') / PH_MULT.blend) / 3; store.set(baseKey(), Math.round(rd.base)); }
 const PHASE_LABEL = { speed: 'Speed push', span: 'Span push', blend: 'Blend' };
 const PH_ORDER = ['speed', 'span', 'blend'], PH_COL = { speed: '#ff9f43', span: '#5ab0ff', blend: '#c08bff' };
+const CRANK_MS = 210000;                    // crank mode (training off): the three phases rotate every 3.5 minutes, and pace creeps up 2% each time
+function crankParams() {
+  const seg = Math.floor(rd.t / CRANK_MS), ph = PH_ORDER[(seg + (rd.phOff || 0)) % 3], L = store.get(spanKey(), 1);
+  const w = ph === 'speed' ? Math.max(1, L - 1) : Math.min(3, L + 1);
+  if (rd.phase !== ph) { rd.phase = ph; showPhase(); }
+  return { cyc: rd.cyc, w, o: { ...DEFO, words: w > 1 ? 'two' : 'single' }, key: 'crank' + ph, wpmNow: wpm * Math.pow(1.02, seg) * PH_MULT[ph] };
+}
 function showPhase() {
   const bd = $('#rphase'); if (!bd || !rd || !rd.phase) return;
   bd.textContent = PHASE_LABEL[rd.phase].toUpperCase() + '  (tap to switch)';
   bd.style.cssText = `display:block;align-self:flex-start;cursor:pointer;font-size:13px;font-weight:800;letter-spacing:.08em;padding:5px 11px;border-radius:999px;margin-bottom:6px;color:#111;background:${PH_COL[rd.phase]}`;
-  bd.onclick = () => { const k = 'phaseN_' + (who || 'me'), n = (PH_ORDER.indexOf(rd.phase) + 1) % 3; store.set(k, n); rd.phase = PH_ORDER[n]; rd.t0 = null; showPhase(); rhint(); };
+  bd.onclick = () => { if (!rd.workout) { const nx = PH_ORDER[(PH_ORDER.indexOf(rd.phase) + 1) % 3]; rd.phOff = (PH_ORDER.indexOf(nx) - Math.floor(rd.t / CRANK_MS) % 3 + 3) % 3; rd.phase = nx; showPhase(); rhint(); return; }
+    const k = 'phaseN_' + (who || 'me'), n = (PH_ORDER.indexOf(rd.phase) + 1) % 3; store.set(k, n); rd.phase = PH_ORDER[n]; rd.t0 = null; showPhase(); rhint(); };
 }
 function startPhase() {                    // phase stays the same until an article is completed (bailing out does not advance it)
   if (!rd || !rd.workout) return; const n = store.get('phaseN_' + (who || 'me'), 0) % 3;
@@ -756,10 +764,10 @@ function targetPrompt() {
   $('#pexit').onclick = () => { rd.prompt = false; endBlock(false); };
 }
 function rhint() {
-  if (!rd) return; const p = rd.workout ? (rd.last || params()) : { wpmNow: wpm, w: CHUNK_WORDS };
+  if (!rd) return; const p = rd.last || (rd.workout ? params() : { wpmNow: wpm, w: CHUNK_WORDS });
   const m = Math.floor(rd.t / 60000), sc = String(Math.floor(rd.t / 1000) % 60).padStart(2, '0');
   const tgt = blk ? '/' + blk.target + ':00' : ''; const sw = blk ? ' - swipe for next article' : '';
-  $('#rhint').textContent = `${Math.round(rd.workout ? (rd.last ? rd.last.wpmNow : rd.base) : wpm)} wpm - ${p.w} word${p.w > 1 ? 's' : ''}${rd.phase ? ' - ' + PHASE_LABEL[rd.phase] : ''} - ${m}:${sc}${tgt} - word ${Math.min(rd.pos + 1, rd.words.length)} of ${rd.words.length}${sw}`;
+  $('#rhint').textContent = `${Math.round(rd.last ? rd.last.wpmNow : rd.workout ? rd.base : wpm)} wpm - ${p.w} word${p.w > 1 ? 's' : ''}${rd.phase ? ' - ' + PHASE_LABEL[rd.phase] : ''} - ${m}:${sc}${tgt} - word ${Math.min(rd.pos + 1, rd.words.length)} of ${rd.words.length}${sw}`;
 }
 function rshow(p) {
   if (!p) p = rd.last || { w: CHUNK_WORDS, o: { ...DEFO, words: CHUNK_WORDS > 1 ? 'two' : 'single' } };
@@ -776,7 +784,7 @@ function rstep2() {
   if (!rd || !rd.playing) return;
   if (blk && !blk.over && rd.t >= blk.targetMs) { blk.over = true; return targetPrompt(); }
   if (rd.pos >= rd.words.length) return articleDone();
-  const p = rd.workout ? params() : { cyc: rd.cyc, w: CHUNK_WORDS, o: { ...DEFO, words: CHUNK_WORDS > 1 ? 'two' : 'single' }, key: 'manual', wpmNow: wpm };
+  const p = rd.workout ? params() : crankParams();
   if (rd.workout && p.cyc > rd.cyc) {      // creep: each finished 2-minute cycle nudges the current phase's pace up 2% unless you pressed Slower; comprehension checks pull it back down
     if (!rd.slowed && rd.phase && p.o.words === 'auto') { setPhasePace(rd.phase, phasePace(rd.phase) * 1.02); syncBase(); } else if (!rd.slowed && !rd.phase) rd.base *= 1.02;
     rd.slowed = false; rd.cyc = p.cyc; store.set(baseKey(), Math.round(rd.base)); }
