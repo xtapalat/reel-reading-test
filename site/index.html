@@ -680,9 +680,10 @@ const PH_ORDER = ['speed', 'span', 'blend'], PH_COL = { speed: '#ff9f43', span: 
 const CRANK_MS = 210000;                    // crank mode (training off): the three phases rotate every 3.5 minutes, and pace creeps up 2% each time
 function crankParams() {
   const seg = Math.floor(rd.t / CRANK_MS), ph = PH_ORDER[(seg + (rd.phOff || 0)) % 3], L = store.get(spanKey(), 1);
-  const w = ph === 'speed' ? Math.max(1, L - 1) : Math.min(3, L + 1);
   if (rd.phase !== ph) { rd.phase = ph; showPhase(); }
-  return { cyc: rd.cyc, w, o: { ...DEFO, words: w > 1 ? 'two' : 'single' }, key: 'crank' + ph, wpmNow: wpm * Math.pow(1.02, seg) * PH_MULT[ph] };
+  let rem = Math.floor(rd.t / 120000); const o = {}; for (const d of DIMS) { const sel = dimSel(d); o[d.k] = sel[rem % sel.length]; rem = Math.floor(rem / sel.length); }      // your ticked styles apply here too
+  const w = o.words === 'auto' ? (ph === 'speed' ? Math.max(1, L - 1) : Math.min(3, L + 1)) : { single: 1, two: 2, three: 3, phrase: 3 }[o.words];
+  return { cyc: rd.cyc, w, o, key: 'crank' + ph + DIMS.map(d => o[d.k]).join('/'), wpmNow: wpm * Math.pow(1.02, seg) * (o.words === 'auto' ? PH_MULT[ph] : 1) };
 }
 function showPhase() {
   const bd = $('#rphase'); if (!bd || !rd || !rd.phase) return;
