@@ -433,7 +433,7 @@ function phraseSize(pos, w) {              // chunk ends at a comma or sentence 
 const DIMS = [
   { k: 'words', t: 'Words per flash', d: ['auto'], o: [['auto', 'Training decides (follows your comprehension)'], ['single', 'One word'], ['two', 'Two words'], ['three', 'Three words'], ['phrase', 'Phrase-aware groups (up to three)']] },
   { k: 'mark', t: 'Focus mark', d: ['letter'], o: [['letter', 'Red letter with center marks'], ['hash', 'Center marks only, no colored letter'], ['each', 'Red letter in each word'], ['none', 'No mark']] },
-  { k: 'alt', t: 'Alternate word colors', d: ['off'], o: [['off', 'Off'], ['on', 'Alternate colors between words'], ['flash', 'Alternate colors between flashes (each flash one color)']] },
+  { k: 'alt', t: 'Alternate word colors', d: ['off'], o: [['off', 'Off'], ['on', 'Alternate colors between words'], ['flash', 'Alternate colors between flashes (each flash one color)'], ['pi', 'Pi digits (each digit sets a color cycle: 1 = black with white outline, 0 = white, 2+ = that many evenly spaced hues)']] },
   { k: 'dim', t: 'Dim the neighbors of the focus word', d: ['off'], o: [['off', 'Off'], ['on', 'On']] },
   { k: 'dur', t: 'Timing', d: ['scaled'], o: [['scaled', 'Scale to group length (steady words per minute)'], ['fixed', 'Same time for every flash']] },
   { k: 'pos', t: 'Position', d: ['fixed'], o: [['fixed', 'Fixed focus point'], ['centered', 'Group centered']] },
@@ -460,6 +460,13 @@ const HUE_TO = [['Red', 5], ['Yellow', 62], ['Green', 125], ['Light blue', 200],
 const hueCols = (d, sh, to) => ({ fa0: 'hsl(45,100%,72%)', fa1: `hsl(${Math.round(45 + ((to - 45 + 540) % 360 - 180) * d / 100 + 360) % 360},100%,${Math.round(72 - sh * 0.32)}%)`, tw1: `hsl(${to},${Math.round(d)}%,${Math.round(100 - d * 0.25 - sh * 0.2)}%)` });      // d: 0 = same hue, 100 = amber to light blue; sh: how much darker the second color is
 function hueVars(el) { const c = hueCols(+store.get('hue', 100), +store.get('shade', 0), +store.get('hueTo', 200)); for (const k in c) el.style.setProperty('--' + k, c[k]); }
 const takeOf = p => p.o.words === 'phrase' && p.w > 1 ? phraseSize(rd.pos, p.w) : p.w;
+const PI100 = '3141592653589793238462643383279502884197169399375105820974944592307816406286208998628034825342117067';
+function piNext() {                        // each pi digit d runs d flashes in d colors spaced evenly around the wheel; 1 = black letters with a white outline, 0 = plain white (no full-screen flips)
+  rd.piI = rd.piI || 0; rd.piK = rd.piK || 0;
+  const d = +PI100[rd.piI % PI100.length], n = Math.max(1, d);
+  const c = d === 1 ? { fg: '#000', bg: '', ol: '#fff' } : d === 0 ? { fg: '#fff', bg: '' } : { fg: `hsl(${Math.round(360 * rd.piK / d)},100%,62%)`, bg: '' };
+  c.d = d; if (++rd.piK >= n) { rd.piK = 0; rd.piI++; } return c;
+}
 function renderChunk(ws, o, fn) {
   const n = ws.length, fi = n < 2 ? 0 : Math.floor((n - 1) / 2);
   const cl = i => 'w' + (o.alt === 'on' ? ' tw' + (i % 2) : o.alt === 'flash' ? ' fa' + ((fn || 0) % 2) : '') + (o.dim === 'on' && n > 1 && i !== fi ? ' dm' : '');
@@ -757,6 +764,7 @@ function rhint() {
 function rshow(p) {
   if (!p) p = rd.last || { w: CHUNK_WORDS, o: { ...DEFO, words: CHUNK_WORDS > 1 ? 'two' : 'single' } };
   hueVars($('#rflash'));
+  { const f = $('#rflash'), pc = p.o && p.o.alt === 'pi' && rd.piCol; f.style.color = pc ? pc.fg : ''; f.style.background = ''; const ol = pc && pc.ol; f.style.webkitTextStroke = ol ? '3px ' + ol : ''; f.style.paintOrder = ol ? 'stroke fill' : ''; f.style.textShadow = ol ? `0 0 3px ${ol}, 0 0 6px ${ol}` : ''; }
   $('#rflash').innerHTML = renderChunk(rd.words.slice(rd.pos, rd.pos + takeOf(p)), p.o, rd.fn);
   $('#rprog').style.width = (rd.pos / rd.words.length * 100) + '%';
   if (rd.hintT == null || rd.t - rd.hintT >= 15000 || rd.t < rd.hintT) { rd.hintT = rd.t; rhint(); }      // the readout refreshes every 15 seconds so it stays still
@@ -773,6 +781,7 @@ function rstep2() {
     if (!rd.slowed && rd.phase && p.o.words === 'auto') { setPhasePace(rd.phase, phasePace(rd.phase) * 1.02); syncBase(); } else if (!rd.slowed && !rd.phase) rd.base *= 1.02;
     rd.slowed = false; rd.cyc = p.cyc; store.set(baseKey(), Math.round(rd.base)); }
   rd.fn = (rd.fn || 0) + 1; rd.last = p; rd.top = Math.max(rd.top, p.wpmNow); rd.styleSeen.add(p.key);
+  if (p.o.alt === 'pi') rd.piCol = piNext();
   rshow(p); if (!blk) store.set('pos_' + rd.id, rd.pos);
   const take = takeOf(p);
   const c = rd.words.slice(rd.pos, rd.pos + take).join(' '); const n = Math.min(take, rd.words.length - rd.pos);
